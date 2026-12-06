@@ -17,7 +17,7 @@ jobs:
       matrix:
         # The version go.mod asks for is the minimum a builder needs, and
         # "stable" keeps the newest supported toolchain exercised too.
-        go: ["1.27.x", "stable"]
+        go: ["1.27.4", "stable"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -44,7 +44,9 @@ jobs:
       - name: golangci-lint (new issues only)
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.12.2
+          # v2.12.2 is built with Go 1.26 and refuses a module that targets
+          # 1.27; v2.13.2 is the first release built with Go 1.27.
+          version: v2.15.0
           only-new-issues: true
 
   security:
