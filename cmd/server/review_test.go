@@ -192,7 +192,7 @@ func TestConcurrentCreatesOnlyOneWins(t *testing.T) {
 				codes <- 0
 				return
 			}
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			codes <- resp.StatusCode
 		}(i)
 	}

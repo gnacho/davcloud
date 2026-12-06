@@ -117,12 +117,12 @@ func (h *Handler) handleSyncCollection(w http.ResponseWriter, r *http.Request, r
 	item := func(name string) *resource {
 		return &resource{kind: h.Kind, user: res.user, coll: res.coll, collObj: res.collObj, item: name}
 	}
-	switch {
-	case body.SyncToken == "":
+	switch body.SyncToken {
+	case "":
 		for _, n := range sortedKeys(current) {
 			targets = append(targets, item(n))
 		}
-	case body.SyncToken == token:
+	case token:
 		// Nothing changed.
 	default:
 		old, err := h.Store.LoadSyncState(res.user, res.coll, strings.TrimPrefix(body.SyncToken, syncTokenPrefix))

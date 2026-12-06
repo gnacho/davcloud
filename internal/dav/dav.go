@@ -228,12 +228,6 @@ func (h *Handler) collectionState(user, coll string) (map[string]string, string)
 	return state, store.ETag([]byte(sb.String()))
 }
 
-// ctag is the collection tag (see collectionState).
-func (h *Handler) ctag(user, coll string) string {
-	_, tag := h.collectionState(user, coll)
-	return tag
-}
-
 // ServeHTTP dispatches by method: the ones whose Radicale semantics differ
 // from the library are handled here, the rest are delegated.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
