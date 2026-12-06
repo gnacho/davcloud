@@ -292,6 +292,10 @@ func (b *Backend) QueryCalendarObjects(ctx context.Context, path string, query *
 	ranges := queryRanges(&query.CompFilter)
 	var out []webdavcaldav.CalendarObject
 	for _, obj := range objs {
+		// Stop working for a client that is gone (or a server timeout).
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if overInstanceBudget(obj.Data.Component, ranges, limit) {
 			log.Printf("caldav: %s expands to more than %d instances in the requested range, matching it as a single event", obj.Path, limit)
 			stripRecurrence(obj.Data.Component)

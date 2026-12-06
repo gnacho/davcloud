@@ -3,10 +3,15 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"davcloud/internal/auth"
+	"davcloud/internal/store"
 )
 
 // Tests for the fixes of the December 2026 review. Each one failed before its
@@ -218,5 +223,41 @@ func TestGetIfNoneMatchWinsOverIfModifiedSince(t *testing.T) {
 	resp, _ := do(t, "GET", url, "", map[string]string{"If-None-Match": `"not-the-current-etag"`, "If-Modified-Since": future})
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("GET with a stale If-None-Match = %d, want 200 (If-Modified-Since must be ignored)", resp.StatusCode)
+	}
+}
+
+// TestProxySecret: with -proxy-secret only requests carrying it are served,
+// so X-Remote-User cannot be asserted by anyone else who reaches the port.
+func TestProxySecret(t *testing.T) {
+	dir := t.TempDir()
+	h := auth.ProxySecret("s3cret")(newHandler(store.New(dir), filepath.Join(dir, "ui"), "", false, defaultLimits()))
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	hdr := map[string]string{"Depth": "0", "X-Remote-User": "alice"}
+	if resp, _ := do(t, "PROPFIND", srv.URL+"/caldav/alice/", "", hdr); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("PROPFIND without the secret = %d, want 401", resp.StatusCode)
+	}
+	hdr[auth.ProxySecretHeader] = "wrong"
+	if resp, _ := do(t, "PROPFIND", srv.URL+"/caldav/alice/", "", hdr); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("PROPFIND with a wrong secret = %d, want 401", resp.StatusCode)
+	}
+	hdr[auth.ProxySecretHeader] = "s3cret"
+	if resp, _ := do(t, "PROPFIND", srv.URL+"/caldav/alice/", "", hdr); resp.StatusCode != http.StatusMultiStatus {
+		t.Errorf("PROPFIND with the secret = %d, want 207", resp.StatusCode)
+	}
+	if resp, _ := do(t, "OPTIONS", srv.URL+"/caldav/", "", nil); resp.StatusCode != http.StatusOK {
+		t.Errorf("OPTIONS without the secret = %d, want 200 (capability probe)", resp.StatusCode)
+	}
+}
+
+func TestIsLoopback(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"127.0.0.1:5232": true, "[::1]:5232": true, "localhost:5232": true,
+		":5232": false, "0.0.0.0:5232": false, "10.0.0.5:5232": false,
+	} {
+		if got := isLoopback(addr); got != want {
+			t.Errorf("isLoopback(%q) = %v, want %v", addr, got, want)
+		}
 	}
 }

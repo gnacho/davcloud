@@ -31,4 +31,10 @@ services:
       - ${RADICALE_DATA_DIR:-radicale-data}:/data
     # Security: no published ports. The container is only reachable through
     # the OpenCloud proxy on the internal network, which injects
-    # X-Remote-User. Never expose port 5232 publicly.
+    # X-Remote-User. Never expose port 5232 publicly. Every other container
+    # on opencloud-net can still reach it, though: set a random
+    # DAVCLOUD_PROXY_SECRET here and add the same value as
+    # "X-Davcloud-Proxy-Secret" to additional_headers of the /caldav/ and
+    # /carddav/ routes in proxy.yaml.
+    # environment:
+    #   DAVCLOUD_PROXY_SECRET: ${DAVCLOUD_PROXY_SECRET:?set a random value}

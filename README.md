@@ -212,6 +212,20 @@ and rollback in [deploy/README.md](deploy/README.md)):
 Rollback is a service switch: stop davcloud, start Radicale over the same
 volume (the layout and metadata are byte-compatible both ways).
 
+**Proxy secret (recommended).** Identity is a header, so anything that can
+reach the port can act as any user. `-addr` defaults to `127.0.0.1:5232`; when
+davcloud has to listen on a shared network (a Docker network, say), also set
+`-proxy-secret` (or `DAVCLOUD_PROXY_SECRET`) to a random value and have the
+proxy add it to every request:
+
+```yaml
+          additional_headers:
+            - X-Script-Name: /caldav
+            - X-Davcloud-Proxy-Secret: <the same random value>
+```
+
+Requests without it get 401 (OPTIONS aside, which touches no data).
+
 **Limits** (defaults chosen to match Radicale's own configuration):
 
 | Flag | Default | What it bounds |

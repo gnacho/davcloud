@@ -14,7 +14,9 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -168,12 +170,27 @@ func newServer(addr string, h http.Handler) *http.Server {
 }
 
 // wellKnownHandler redirects /.well-known/caldav|carddav to the user's home
-// set, as RFC 6764 requires.
+// set, as RFC 6764 requires. The user is escaped like in every href, so a
+// name with "?", "#" or "%" still points at its home set.
 func wellKnownHandler(prefix string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := auth.User(r.Context())
-		http.Redirect(w, r, prefix+"/"+user+"/", http.StatusMovedPermanently)
+		http.Redirect(w, r, prefix+"/"+url.PathEscape(user)+"/", http.StatusMovedPermanently)
 	})
+}
+
+// isLoopback reports whether a listen address only accepts local
+// connections.
+func isLoopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // spaHandler serves the built web UI, falling back to index.html so client
@@ -221,7 +238,10 @@ var (
 
 func main() {
 	showVersion := flag.Bool("version", false, "print version information and exit")
-	addr := flag.String("addr", envOr("DAVCLOUD_ADDR", ":5232"), "listen address (bind to the internal network ONLY)")
+	// Loopback by default: identity is a header, so the port must only be
+	// reachable by the authenticating proxy. The container image and the
+	// compose overlay pass -addr :5232 explicitly, inside their own network.
+	addr := flag.String("addr", envOr("DAVCLOUD_ADDR", "127.0.0.1:5232"), "listen address (bind to the internal network ONLY)")
 	dataDir := flag.String("data-dir", envOr("DAVCLOUD_DATA", "./data"), "data directory (Radicale multifilesystem layout)")
 	uiDir := flag.String("ui-dir", envOr("DAVCLOUD_UI", "web/dist"), "directory with the built web UI (SPA)")
 	devUser := flag.String("dev-user", envOr("DAVCLOUD_DEV_USER", ""), "development only: force this user, ignore the identity header")
@@ -229,6 +249,7 @@ func main() {
 	davRoot := flag.Bool("dav-root", envOr("DAVCLOUD_DAV_ROOT", "") != "", "mount the DAV endpoints at / (mode used behind the OpenCloud proxy, which strips the /caldav and /carddav prefixes); the SPA is not served")
 	maxRequestSize := flag.Int64("max-request-size", envInt64("DAVCLOUD_MAX_REQUEST_SIZE", defaultMaxRequestSize), "maximum request body size in bytes")
 	maxItemSize := flag.Int64("max-item-size", envInt64("DAVCLOUD_MAX_ITEM_SIZE", defaultMaxItemSize), "maximum size of a single calendar object or vCard in bytes")
+	proxySecret := flag.String("proxy-secret", envOr("DAVCLOUD_PROXY_SECRET", ""), "if set, every request must carry it in the "+auth.ProxySecretHeader+" header (set by the proxy), so only the proxy can assert X-Remote-User")
 	maxExpand := flag.Int("max-expand", int(envInt64("DAVCLOUD_MAX_EXPAND", int64(defaultMaxExpand))), "maximum recurrence instances one object may expand to while matching a time-range query")
 	flag.Parse()
 	if *showVersion {
@@ -252,7 +273,13 @@ func main() {
 	log.Printf("davcloud %s listening on %s (data: %s, ui: %s)", version, *addr, *dataDir, *uiDir)
 	log.Printf("davcloud: limits: request %d bytes, object %d bytes, %d expanded instances", *maxRequestSize, *maxItemSize, *maxExpand)
 	lim := limits{RequestSize: *maxRequestSize, ItemSize: *maxItemSize, Expand: *maxExpand}
-	if err := newServer(*addr, newHandlerWithHeader(st, *uiDir, *devUser, *remoteUserHeader, *davRoot, lim)).ListenAndServe(); err != nil {
+	if *proxySecret != "" {
+		log.Printf("davcloud: requests must carry the proxy secret in %s", auth.ProxySecretHeader)
+	} else if *devUser == "" && !isLoopback(*addr) {
+		log.Printf("davcloud: WARNING listening on %s without -proxy-secret: anyone who can reach this port can act as any user by setting X-Remote-User", *addr)
+	}
+	h := auth.ProxySecret(*proxySecret)(newHandlerWithHeader(st, *uiDir, *devUser, *remoteUserHeader, *davRoot, lim))
+	if err := newServer(*addr, h).ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }
