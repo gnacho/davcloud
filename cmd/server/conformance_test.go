@@ -14,8 +14,10 @@ import (
 	"davcloud/internal/store"
 )
 
-// Tests for the fixes of the December 2026 review. Each one failed before its
-// fix.
+// Conformance and concurrency tests added by the December 2026 review pass
+// (namespace declarations, sync-collection deltas, conditional writes, UID
+// rules, MKCALENDAR properties, free-busy-query, loopback default and the
+// optional proxy secret). Each one failed before its fix.
 
 // TestPropfindDeclaresTheOtherServiceNamespace: a client discovering both
 // services asks for calendar-home-set and addressbook-home-set in one
