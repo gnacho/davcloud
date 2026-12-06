@@ -129,6 +129,12 @@ desarrollo que se fía de toda petición como ese usuario; en producción la
 identidad llega en la cabecera `X-Remote-User` que inyecta el proxy, así que
 el puerto no debe ser alcanzable por nadie más.
 
+La imagen de runtime es `gcr.io/distroless/static-debian12` sobre un binario
+totalmente estático: sin shell y sin gestor de paquetes, así que `docker exec`
+te da un binario que ejecutar, no un intérprete (`docker exec davcloud
+davcloud -version` funciona, `sh` no). Las zonas horarias van embebidas en el
+binario, de modo que los `TZID` de iCalendar se resuelven sin paquete tzdata.
+
 **Compilar**
 
 ```bash

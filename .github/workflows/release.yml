@@ -70,6 +70,8 @@ jobs:
             --build-arg VERSION="${version}" \
             --build-arg COMMIT="$(git rev-parse --short HEAD)" \
             --build-arg DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --sbom=true \
+            --provenance=true \
             --tag "${image}:${GITHUB_REF_NAME}" \
             --tag "${image}:latest" \
             --push .
