@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/emersion/go-webdav/caldav"
@@ -116,15 +117,23 @@ func newHandlerWithHeader(st *store.Store, uiDir, devUser, userHeader string, da
 		// /<user>/<collection> and rejects it as another user's data.
 		mux.Handle("/.well-known/caldav", mw(wellKnownHandler("/caldav")))
 		mux.Handle("/.well-known/carddav", mw(wellKnownHandler("/carddav")))
-		// Behind the OpenCloud proxy every path is DAV and the only signal
-		// telling calendars from address books is X-Script-Name, which the
-		// proxy sets to /caldav or /carddav.
+		// Behind the OpenCloud proxy every path is DAV and the signal telling
+		// calendars from address books is X-Script-Name, which the proxy sets
+		// to /caldav or /carddav. Any other forward-auth front end forwards the
+		// path instead and never sets that header, so the prefix in the path is
+		// the fallback: without it, CardDAV requests would be answered by the
+		// calendar handler and look like an authentication failure.
 		root := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("X-Script-Name") == "/carddav" {
+			switch {
+			case r.Header.Get("X-Script-Name") == "/carddav":
 				cardHandler.ServeHTTP(w, r)
-				return
+			case r.Header.Get("X-Script-Name") == "/caldav":
+				calHandler.ServeHTTP(w, r)
+			case strings.HasPrefix(r.URL.Path, "/carddav/"):
+				cardHandler.ServeHTTP(w, r)
+			default:
+				calHandler.ServeHTTP(w, r)
 			}
-			calHandler.ServeHTTP(w, r)
 		})
 		mux.Handle("/", mw(root))
 		return limitRequestBody(mux, lim.RequestSize)
@@ -268,7 +277,7 @@ func main() {
 		log.Printf("davcloud: identity header is %q (default %q)", *remoteUserHeader, auth.DefaultUserHeader)
 	}
 	if *davRoot {
-		log.Printf("davcloud: DAV root mode (behind a prefix-stripping proxy), the SPA is not served")
+		log.Printf("davcloud: DAV root mode (endpoint kind from X-Script-Name or the path prefix), the SPA is not served")
 	}
 
 	log.Printf("davcloud %s listening on %s (data: %s, ui: %s)", version, *addr, *dataDir, *uiDir)

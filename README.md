@@ -90,9 +90,12 @@ data volume, Radicale "multifilesystem" layout
   name, the proxy must overwrite it on every request: a value sent by the
   client cannot be trusted, and the default header must be stripped too when
   a different one is configured. In
-  `-dav-root` mode the proxy strips the `/caldav`/`/carddav` prefixes and
-  marks the endpoint with `X-Script-Name`; davcloud still emits prefixed
-  hrefs, exactly like Radicale does.
+  `-dav-root` mode the proxy either strips the `/caldav`/`/carddav` prefix and
+  marks the endpoint with `X-Script-Name` (what OpenCloud's proxy does) or
+  forwards the path with the prefix in it (Traefik, nginx `auth_request`,
+  Caddy `forward_auth`): the header wins when present and the path prefix is
+  the fallback, so either kind of front end reaches the right handler. davcloud
+  still emits prefixed hrefs, exactly like Radicale does.
 - **One codebase, two roles**: the same binary serves the DAV API and (in
   standalone mode) a small React web UI. Behind OpenCloud the web apps are
   the UI, so davcloud runs with `-dav-root` and does not serve it.

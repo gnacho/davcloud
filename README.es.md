@@ -97,9 +97,13 @@ volumen de datos, layout "multifilesystem" de Radicale
   Traefik no sabe renombrar una cabecera. Sea cual sea el nombre, el proxy
   debe sobrescribirla en cada petición: un valor enviado por el cliente no es
   de fiar, y la cabecera por defecto también debe eliminarse cuando se
-  configura otra. En modo `-dav-root` el proxy elimina los prefijos
-  `/caldav`/`/carddav` y marca el endpoint con `X-Script-Name`; davcloud
-  sigue emitiendo hrefs prefijados, igual que hace Radicale.
+  configura otra. En modo `-dav-root` el proxy puede quitar los prefijos
+  `/caldav`/`/carddav` y marcar el endpoint con `X-Script-Name` (lo que hace el
+  proxy de OpenCloud) o reenviar la ruta con el prefijo dentro (Traefik,
+  `auth_request` de nginx, `forward_auth` de Caddy): manda la cabecera si está
+  y, si no, el prefijo de la ruta, de modo que cualquier front end llega al
+  handler correcto. davcloud sigue emitiendo hrefs prefijados, igual que hace
+  Radicale.
 - **Una base de código, dos roles**: el mismo binario sirve la API DAV y
   (en modo standalone) una pequeña web UI en React. Detrás de OpenCloud las
   apps web son la UI, así que davcloud corre con `-dav-root` y no la sirve.
