@@ -300,11 +300,11 @@ func (b *Backend) QueryCalendarObjects(ctx context.Context, path string, query *
 			log.Printf("caldav: %s expands to more than %d instances in the requested range, matching it as a single event", obj.Path, limit)
 			stripRecurrence(obj.Data.Component)
 		}
-		ok, err := webdavcaldav.Match(query.CompFilter, &obj)
+		ok, err := matchCalendarObject(query.CompFilter, &obj)
 		if err != nil {
 			log.Printf("caldav: recurrence expansion failed for %s (%v), matching as a single event", obj.Path, err)
 			stripRecurrence(obj.Data.Component)
-			ok, err = webdavcaldav.Match(query.CompFilter, &obj)
+			ok, err = matchCalendarObject(query.CompFilter, &obj)
 			if err != nil {
 				log.Printf("caldav: skipping unmatchable object %s: %v", obj.Path, err)
 				continue
