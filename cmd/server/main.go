@@ -3,7 +3,8 @@
 //
 // Contract with OpenCloud (same as Radicale):
 //   - listens on 127.0.0.1:5232 (internal network only!)
-//   - trusts the X-Remote-User header injected by the OpenCloud auth proxy
+//   - trusts the identity header injected by the authenticating proxy
+//     (X-Remote-User by default, configurable for other forward-auth stacks)
 //   - stores data in the Radicale "multifilesystem" layout, so the existing
 //     radicale-data volume can be mounted directly (zero migration)
 //   - auto-creates "Personal Calendar" and "Personal Address Book" per user
@@ -30,7 +31,8 @@ import (
 )
 
 // limits holds the request limits applied by the server. They exist because a
-// DAV client (or anyone who can reach the port and set X-Remote-User) must not
+// DAV client (or anyone who can reach the port and set the identity header)
+// must not
 // be able to fill the disk or the memory of the host: Radicale bounds the same
 // things with max_content_length, max_resource_size, max_expand_occurrence,
 // max_connections and a socket timeout.
@@ -58,8 +60,15 @@ func defaultLimits() limits {
 	return limits{RequestSize: defaultMaxRequestSize, ItemSize: defaultMaxItemSize, Expand: defaultMaxExpand}
 }
 
-// newHandler wires the DAV endpoints and the SPA into one handler. It is a
-// separate function so tests can exercise the real routing.
+// newHandler wires the DAV endpoints and the SPA into one handler, with the
+// default identity header (X-Remote-User). It is a separate function so tests
+// can exercise the real routing.
+func newHandler(st *store.Store, uiDir, devUser string, davRoot bool, lim limits) http.Handler {
+	return newHandlerWithHeader(st, uiDir, devUser, auth.DefaultUserHeader, davRoot, lim)
+}
+
+// newHandlerWithHeader is newHandler with the identity header configurable,
+// for forward-auth proxies that emit a header other than X-Remote-User.
 //
 // The DAV endpoints are served by internal/dav, which implements the flat
 // Radicale URL layout (/<user>/<collection>/<item>) and delegates REPORT,
@@ -72,8 +81,8 @@ func defaultLimits() limits {
 // stripped from the path and X-Script-Name set (verified against a live
 // deployment's proxy.yaml). The SPA is not served in that mode, because every
 // path belongs to DAV; that matches how Radicale runs behind the proxy.
-func newHandler(st *store.Store, uiDir, devUser string, davRoot bool, lim limits) http.Handler {
-	mw := auth.Middleware(devUser)
+func newHandlerWithHeader(st *store.Store, uiDir, devUser, userHeader string, davRoot bool, lim limits) http.Handler {
+	mw := auth.MiddlewareWithHeader(devUser, userHeader)
 
 	calBackend := caldavbe.New(st, "/caldav")
 	calBackend.MaxExpandedInstances = lim.Expand
@@ -215,7 +224,8 @@ func main() {
 	addr := flag.String("addr", envOr("DAVCLOUD_ADDR", ":5232"), "listen address (bind to the internal network ONLY)")
 	dataDir := flag.String("data-dir", envOr("DAVCLOUD_DATA", "./data"), "data directory (Radicale multifilesystem layout)")
 	uiDir := flag.String("ui-dir", envOr("DAVCLOUD_UI", "web/dist"), "directory with the built web UI (SPA)")
-	devUser := flag.String("dev-user", envOr("DAVCLOUD_DEV_USER", ""), "development only: force this user, ignore X-Remote-User")
+	devUser := flag.String("dev-user", envOr("DAVCLOUD_DEV_USER", ""), "development only: force this user, ignore the identity header")
+	remoteUserHeader := flag.String("remote-user-header", envOr("DAVCLOUD_REMOTE_USER_HEADER", auth.DefaultUserHeader), "request header the authenticating proxy uses to pass the user identity")
 	davRoot := flag.Bool("dav-root", envOr("DAVCLOUD_DAV_ROOT", "") != "", "mount the DAV endpoints at / (mode used behind the OpenCloud proxy, which strips the /caldav and /carddav prefixes); the SPA is not served")
 	maxRequestSize := flag.Int64("max-request-size", envInt64("DAVCLOUD_MAX_REQUEST_SIZE", defaultMaxRequestSize), "maximum request body size in bytes")
 	maxItemSize := flag.Int64("max-item-size", envInt64("DAVCLOUD_MAX_ITEM_SIZE", defaultMaxItemSize), "maximum size of a single calendar object or vCard in bytes")
@@ -227,8 +237,13 @@ func main() {
 	}
 
 	st := store.New(*dataDir)
+	if err := auth.ValidateHeaderName(*remoteUserHeader); err != nil {
+		log.Fatalf("davcloud: invalid -remote-user-header %q: %v", *remoteUserHeader, err)
+	}
 	if *devUser != "" {
 		log.Printf("davcloud: DEV MODE, every request is treated as user %q", *devUser)
+	} else if *remoteUserHeader != auth.DefaultUserHeader {
+		log.Printf("davcloud: identity header is %q (default %q)", *remoteUserHeader, auth.DefaultUserHeader)
 	}
 	if *davRoot {
 		log.Printf("davcloud: DAV root mode (behind a prefix-stripping proxy), the SPA is not served")
@@ -237,7 +252,7 @@ func main() {
 	log.Printf("davcloud %s listening on %s (data: %s, ui: %s)", version, *addr, *dataDir, *uiDir)
 	log.Printf("davcloud: limits: request %d bytes, object %d bytes, %d expanded instances", *maxRequestSize, *maxItemSize, *maxExpand)
 	lim := limits{RequestSize: *maxRequestSize, ItemSize: *maxItemSize, Expand: *maxExpand}
-	if err := newServer(*addr, newHandler(st, *uiDir, *devUser, *davRoot, lim)).ListenAndServe(); err != nil {
+	if err := newServer(*addr, newHandlerWithHeader(st, *uiDir, *devUser, *remoteUserHeader, *davRoot, lim)).ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }
