@@ -29,9 +29,10 @@ as well, for those who prefer one).
   atomicity (rename, `calendar-color`, descriptions), conditional PUT/GET
   (`If-Match`, `If-None-Match`, 304s), DELETE, MKCOL/MKCALENDAR, OPTIONS and
   `/.well-known/caldav|carddav` discovery.
-- **Multi-user, proxy-agnostic auth**: every request carries
-  `X-Remote-User`; the server never asks for passwords. Pair it with any
-  authenticating reverse proxy (OpenCloud's proxy, Authelia, basic auth...).
+- **Multi-user, proxy-agnostic auth**: every request carries the identity in a
+  header injected by the proxy (default `X-Remote-User`, configurable); the
+  server never asks for passwords. Pair it with any authenticating reverse
+  proxy (OpenCloud's proxy, Authelia, tinyauth, oauth2-proxy, Caddy...).
 - **Automatic per-user bootstrap**: first access creates the user's
   "Personal Calendar" and "Personal Address Book", like Radicale's
   predefined collections.
@@ -75,7 +76,15 @@ data volume, Radicale "multifilesystem" layout
   collection by writing over, or deleting, its metadata. Radicale enforces the
   same rule through `pathutils.is_safe_filesystem_path_component`.
 - **Identity is a header**: `X-Remote-User` is trusted blindly, so the port
-  must never be reachable without the authenticating proxy in front. In
+  must never be reachable without the authenticating proxy in front. The
+  header name is configurable with `-remote-user-header` /
+  `DAVCLOUD_REMOTE_USER_HEADER` (default `X-Remote-User`) because forward-auth
+  proxies disagree on it: Authelia and tinyauth emit `Remote-User`,
+  oauth2-proxy `X-Forwarded-User`, Caddy's Tailscale preset `Tailscale-User`,
+  and Traefik's `forwardAuth` cannot rename a header at all. Whatever the
+  name, the proxy must overwrite it on every request: a value sent by the
+  client cannot be trusted, and the default header must be stripped too when
+  a different one is configured. In
   `-dav-root` mode the proxy strips the `/caldav`/`/carddav` prefixes and
   marks the endpoint with `X-Script-Name`; davcloud still emits prefixed
   hrefs, exactly like Radicale does.
@@ -121,6 +130,17 @@ write into the bind-mounted directory. `-dev-user` is the development shortcut
 that trusts every request as that user; in production the identity comes from
 the `X-Remote-User` header injected by the proxy, so the port must stay
 unreachable for anybody else.
+
+Behind a different forward-auth proxy, name the header it sets:
+
+```bash
+davcloud -addr 127.0.0.1:5232 -data-dir /data -remote-user-header Remote-User
+# or: DAVCLOUD_REMOTE_USER_HEADER=Remote-User davcloud ...
+```
+
+The default stays `X-Remote-User`, so existing deployments are unaffected. An
+invalid header name (a colon, a space, a control character) aborts the server
+at startup instead of leaving every request unauthenticated.
 
 **Build**
 

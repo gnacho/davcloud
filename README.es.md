@@ -30,10 +30,11 @@ una imagen de contenedor, para quien la prefiera).
   atomicidad RFC 4918 (renombrar, `calendar-color`, descripciones), PUT/GET
   condicionales (`If-Match`, `If-None-Match`, 304), DELETE, MKCOL/MKCALENDAR,
   OPTIONS y descubrimiento `/.well-known/caldav|carddav`.
-- **Multiusuario, auth agnóstica del proxy**: cada petición lleva
-  `X-Remote-User`; el servidor nunca pide contraseñas. Emparejalo con
+- **Multiusuario, auth agnóstica del proxy**: cada petición lleva la identidad
+  en una cabecera que inyecta el proxy (`X-Remote-User` por defecto,
+  configurable); el servidor nunca pide contraseñas. Emparejalo con
   cualquier proxy inverso que autentique (el proxy de OpenCloud, Authelia,
-  basic auth...).
+  tinyauth, oauth2-proxy, Caddy...).
 - **Bootstrap automático por usuario**: el primer acceso crea "Personal
   Calendar" y "Personal Address Book" del usuario, como las colecciones
   predefinidas de Radicale.
@@ -82,7 +83,15 @@ volumen de datos, layout "multifilesystem" de Radicale
   `pathutils.is_safe_filesystem_path_component`.
 - **La identidad es una cabecera**: se confía ciegamente en
   `X-Remote-User`, así que el puerto nunca debe ser alcanzable sin el proxy
-  autenticador delante. En modo `-dav-root` el proxy elimina los prefijos
+  autenticador delante. El nombre de la cabecera se puede cambiar con
+  `-remote-user-header` / `DAVCLOUD_REMOTE_USER_HEADER` (por defecto
+  `X-Remote-User`) porque los proxies de forward-auth no se ponen de acuerdo:
+  Authelia y tinyauth emiten `Remote-User`, oauth2-proxy `X-Forwarded-User`,
+  el preset de Tailscale de Caddy `Tailscale-User`, y el `forwardAuth` de
+  Traefik no sabe renombrar una cabecera. Sea cual sea el nombre, el proxy
+  debe sobrescribirla en cada petición: un valor enviado por el cliente no es
+  de fiar, y la cabecera por defecto también debe eliminarse cuando se
+  configura otra. En modo `-dav-root` el proxy elimina los prefijos
   `/caldav`/`/carddav` y marca el endpoint con `X-Script-Name`; davcloud
   sigue emitiendo hrefs prefijados, igual que hace Radicale.
 - **Una base de código, dos roles**: el mismo binario sirve la API DAV y
@@ -128,6 +137,18 @@ pueda escribir en el directorio montado. `-dev-user` es el atajo de
 desarrollo que se fía de toda petición como ese usuario; en producción la
 identidad llega en la cabecera `X-Remote-User` que inyecta el proxy, así que
 el puerto no debe ser alcanzable por nadie más.
+
+Detrás de otro proxy de forward-auth, indica la cabecera que usa:
+
+```bash
+davcloud -addr 127.0.0.1:5232 -data-dir /data -remote-user-header Remote-User
+# o: DAVCLOUD_REMOTE_USER_HEADER=Remote-User davcloud ...
+```
+
+El valor por defecto sigue siendo `X-Remote-User`, así que los despliegues
+existentes no cambian. Un nombre de cabecera inválido (dos puntos, espacio,
+carácter de control) aborta el arranque en vez de dejar todas las peticiones
+sin autenticar.
 
 **Compilar**
 

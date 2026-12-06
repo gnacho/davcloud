@@ -1,16 +1,28 @@
-// Package auth implements the OpenCloud auth contract: the identity arrives
-// via the X-Remote-User header, injected by the OpenCloud reverse proxy after
-// it has authenticated the user (session cookie or app token).
+// Package auth implements the forward-auth contract: the identity arrives in
+// a header injected by the authenticating reverse proxy after it has
+// authenticated the user (session cookie or app token).
+//
+// The header is X-Remote-User by default, which is what the OpenCloud proxy
+// sets, and it can be changed with -remote-user-header /
+// DAVCLOUD_REMOTE_USER_HEADER for proxies that emit a different name
+// (Remote-User for tinyauth and Authelia, X-Forwarded-User for oauth2-proxy).
 //
 // SECURITY: this server must NEVER be reachable from outside the internal
-// internal network. Anyone able to send arbitrary X-Remote-User headers can
-// impersonate any user.
+// internal network. Anyone able to send arbitrary values in the configured
+// identity header can impersonate any user. The proxy must overwrite that
+// header on every request (including the default X-Remote-User when a
+// different header is configured), not merely append to it.
 package auth
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 )
+
+// DefaultUserHeader is the identity header injected by the OpenCloud reverse
+// proxy.
+const DefaultUserHeader = "X-Remote-User"
 
 type ctxKey struct{}
 
@@ -22,27 +34,61 @@ func User(ctx context.Context) string {
 	return ""
 }
 
-// Middleware extracts the identity. In dev mode (devUser != "") the header is
-// ignored and the given user is forced.
+// Middleware extracts the identity from DefaultUserHeader. See
+// MiddlewareWithHeader.
+func Middleware(devUser string) func(http.Handler) http.Handler {
+	return MiddlewareWithHeader(devUser, DefaultUserHeader)
+}
+
+// MiddlewareWithHeader extracts the identity from the given header. In dev
+// mode (devUser != "") the header is ignored and the given user is forced.
 //
 // OPTIONS is the one exception: it is capability discovery, answered with the
 // compliance headers and an Allow list that are identical for every user and
 // touch no data, while some proxies (OpenCloud's) do not authenticate that
-// method and therefore never set X-Remote-User. Rejecting it made every
+// method and therefore never set the identity header. Rejecting it made every
 // capability probe look like an authentication failure. Every method that
 // reads or writes data still requires the identity.
-func Middleware(devUser string) func(http.Handler) http.Handler {
+//
+// Header lookup is case-insensitive (http.Header.Get).
+func MiddlewareWithHeader(devUser, header string) func(http.Handler) http.Handler {
+	if header == "" {
+		header = DefaultUserHeader
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			user := devUser
 			if user == "" {
-				user = r.Header.Get("X-Remote-User")
+				user = r.Header.Get(header)
 			}
 			if user == "" && r.Method != http.MethodOptions {
-				http.Error(w, "davcloud: missing identity (OpenCloud proxy must set X-Remote-User)", http.StatusUnauthorized)
+				http.Error(w, fmt.Sprintf("davcloud: missing identity (the authenticating proxy must set %s)", header), http.StatusUnauthorized)
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, user)))
 		})
 	}
+}
+
+// ValidateHeaderName reports whether name is a valid MIME header field name
+// (RFC 7230 token). It is checked at startup so a typo in the configured
+// identity header fails fast instead of making every request unauthenticated.
+func ValidateHeaderName(name string) error {
+	if name == "" {
+		return fmt.Errorf("empty header name")
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z',
+			c >= 'A' && c <= 'Z',
+			c >= '0' && c <= '9':
+		case c == '!', c == '#', c == '$', c == '%', c == '&', c == '\'',
+			c == '*', c == '+', c == '-', c == '.', c == '^', c == '_',
+			c == '`', c == '|', c == '~':
+		default:
+			return fmt.Errorf("invalid character %q at offset %d", c, i)
+		}
+	}
+	return nil
 }
