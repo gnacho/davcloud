@@ -344,16 +344,45 @@ func queryRanges(f *webdavcaldav.CompFilter) []timeRange {
 	return out
 }
 
-// overInstanceBudget reports whether expanding the recurrence of any component
-// of the object would exceed limit instances for any of the requested ranges.
+// overInstanceBudget reports whether matching comp against any of the ranges
+// would make the library walk more recurrence instances than limit.
+//
+// The library expands a rule by iterating from DTSTART up to the end of the
+// range: the work depends on where the series starts, not only on the range
+// asked for. Budgeting the range alone let a FREQ=SECONDLY rule with a
+// DTSTART in 1970 through a one-hour query (some 1.8 billion iterations, the
+// request never finished and kept a core busy after the client gave up).
+// BYxxx parts multiply the candidates of each step (BYHOUR, BYMINUTE...
+// inside a YEARLY rule), and a long RDATE list is expanded value by value,
+// so both count too.
 func overInstanceBudget(comp *ical.Component, ranges []timeRange, limit int) bool {
+	if len(ranges) == 0 {
+		return false
+	}
 	for _, child := range comp.Children {
+		rdates := 0
+		for _, p := range child.Props.Values("RDATE") {
+			rdates += strings.Count(p.Value, ",") + 1
+		}
+		if rdates > limit {
+			return true
+		}
 		rule := child.Props.Get("RRULE")
 		if rule == nil {
 			continue
 		}
+		var dtstart time.Time
+		if p := child.Props.Get("DTSTART"); p != nil {
+			if t, err := parseICalTime(p.Value); err == nil {
+				dtstart = t
+			}
+		}
 		for _, r := range ranges {
-			if instanceBudget(rule.Value, r.start, r.end) > limit {
+			from := r.start
+			if !dtstart.IsZero() && dtstart.Before(from) {
+				from = dtstart
+			}
+			if instanceBudget(rule.Value, from, r.end) > limit {
 				return true
 			}
 		}
@@ -361,11 +390,13 @@ func overInstanceBudget(comp *ical.Component, ranges []timeRange, limit int) boo
 	return false
 }
 
-// instanceBudget is a deliberately generous upper bound of the instances a
-// recurrence generates inside [start, end]. Its only purpose is to stop a
-// client from making the server expand a recurrence pathologically, so
-// rounding errors are acceptable as long as the bound is never an underestimate
-// that would wrongly let the expansion through.
+// instanceBudget estimates how many candidate instances the library walks to
+// expand rrule from start (the earlier of DTSTART and the range start) to end:
+// the FREQ steps in that span (shortened by UNTIL), times the values of the
+// BYxxx parts that expand each step. COUNT bounds the walk only for a rule
+// without BYxxx parts: with them a rule can match rarely or never (BYMONTH=2;
+// BYMONTHDAY=30) and the walk runs to the end of the range whatever COUNT
+// says. The estimate saturates instead of overflowing.
 func instanceBudget(rrule string, start, end time.Time) int {
 	perInterval := map[string]int64{
 		"SECONDLY": 1,
@@ -373,21 +404,24 @@ func instanceBudget(rrule string, start, end time.Time) int {
 		"HOURLY":   3600,
 		"DAILY":    86400,
 		"WEEKLY":   604800,
-		// Average lengths: a smaller step yields a larger bound, which is the
-		// safe direction for a cap.
-		"MONTHLY": 2629746,
-		"YEARLY":  31556952,
+		"MONTHLY":  2629746,  // average month
+		"YEARLY":   31556952, // average Gregorian year
 	}
+	const saturate = int64(1) << 40
 
 	var freq string
 	interval := int64(1)
+	count := int64(-1)
+	byFactor := int64(1)
+	hasBy := false
 	for _, part := range strings.Split(rrule, ";") {
 		key, value, ok := strings.Cut(part, "=")
 		if !ok {
 			continue
 		}
+		key = strings.ToUpper(strings.TrimSpace(key))
 		value = strings.TrimSpace(value)
-		switch strings.ToUpper(strings.TrimSpace(key)) {
+		switch key {
 		case "FREQ":
 			freq = strings.ToUpper(value)
 		case "INTERVAL":
@@ -396,21 +430,38 @@ func instanceBudget(rrule string, start, end time.Time) int {
 			}
 		case "COUNT":
 			if n, err := strconv.ParseInt(value, 10, 64); err == nil && n >= 0 {
-				return int(n)
+				count = n
 			}
 		case "UNTIL":
 			if t, err := parseICalTime(value); err == nil && t.Before(end) {
 				end = t
+			}
+		case "BYSECOND", "BYMINUTE", "BYHOUR", "BYDAY", "BYMONTHDAY",
+			"BYYEARDAY", "BYWEEKNO", "BYMONTH":
+			hasBy = true
+			if n := int64(strings.Count(value, ",") + 1); byFactor < saturate/n {
+				byFactor *= n
+			} else {
+				byFactor = saturate
 			}
 		}
 	}
 
 	step, ok := perInterval[freq]
 	if !ok || !end.After(start) {
+		if count >= 0 && !hasBy {
+			return int(count)
+		}
 		return 1
 	}
-	seconds := int64(end.Sub(start) / time.Second)
-	return int(seconds/(step*interval)) + 2
+	steps := int64(end.Sub(start)/time.Second)/(step*interval) + 2
+	if count >= 0 && !hasBy && count < steps {
+		return int(count)
+	}
+	if steps > saturate/byFactor {
+		return int(saturate)
+	}
+	return int(steps * byFactor)
 }
 
 // parseICalTime parses the value of UNTIL, which is a DATE-TIME (optionally in
