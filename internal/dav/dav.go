@@ -122,6 +122,12 @@ func (h *Handler) resolve(r *http.Request) (*resource, error) {
 		return res, nil // root
 	}
 	if segs[0] != user {
+		// A path that starts with a mount point means the proxy did not strip
+		// the prefix the handler expects. Reporting that as "another user's
+		// data" sends the operator to the identity headers, which are fine.
+		if r.Header.Get("X-Script-Name") != "" && (segs[0] == "caldav" || segs[0] == "carddav") {
+			return nil, errUnstrippedPrefix
+		}
 		return nil, errForbidden
 	}
 	// Names the server reserves for itself (the ".Radicale.props" metadata file
@@ -294,7 +300,10 @@ func (e *davError) Error() string { return e.msg }
 
 var (
 	errForbidden = &davError{code: http.StatusForbidden, msg: "dav: access to another user's data is not allowed"}
-	errNotFound  = &davError{code: http.StatusNotFound, msg: "dav: resource not found"}
+	// The proxy announced a mount point with X-Script-Name but forwarded a path
+	// that still carries one, so the handler cannot tell who the user is.
+	errUnstrippedPrefix = &davError{code: http.StatusNotFound, msg: "dav: the path still starts with /caldav or /carddav: the proxy should strip the prefix it announces in X-Script-Name"}
+	errNotFound         = &davError{code: http.StatusNotFound, msg: "dav: resource not found"}
 	// errReservedName is the answer to a request that tries to create or write a
 	// name the server keeps for itself (leading dot, trailing tilde). Radicale
 	// answers a PUT with such an href with 400 as well.
