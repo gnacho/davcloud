@@ -261,3 +261,36 @@ func TestIsLoopback(t *testing.T) {
 		}
 	}
 }
+
+// TestMkcalendarKeepsClientProperties: the component set, colour and
+// description sent with MKCALENDAR used to be dropped.
+func TestMkcalendarKeepsClientProperties(t *testing.T) {
+	srv, _ := newTestServer(t)
+	body := `<?xml version="1.0" encoding="utf-8"?>
+<C:mkcalendar xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:" xmlns:I="http://apple.com/ns/ical/">
+  <D:set><D:prop>
+    <D:displayname>Tareas</D:displayname>
+    <C:supported-calendar-component-set><C:comp name="VTODO"/></C:supported-calendar-component-set>
+    <C:calendar-description>Lista de la compra</C:calendar-description>
+    <I:calendar-color>#ff0000ff</I:calendar-color>
+  </D:prop></D:set>
+</C:mkcalendar>`
+	if resp, out := do(t, "MKCALENDAR", srv.URL+"/caldav/alice/tareas/", body, nil); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("MKCALENDAR = %d: %s", resp.StatusCode, out)
+	}
+	resp, out := do(t, "PROPFIND", srv.URL+"/caldav/alice/tareas/", "", map[string]string{"Depth": "0"})
+	if resp.StatusCode != http.StatusMultiStatus {
+		t.Fatalf("PROPFIND = %d: %s", resp.StatusCode, out)
+	}
+	ms := parseMultiStatus(t, out)
+	props := propsOf(ms, "/caldav/alice/tareas/")
+	if got := textOf(props["http://apple.com/ns/ical/ calendar-color"]); got != "#ff0000ff" {
+		t.Errorf("calendar-color = %q", got)
+	}
+	if got := textOf(props["urn:ietf:params:xml:ns:caldav calendar-description"]); got != "Lista de la compra" {
+		t.Errorf("calendar-description = %q", got)
+	}
+	if !strings.Contains(out, `name="VTODO"`) || strings.Contains(out, `name="VEVENT"`) {
+		t.Errorf("supported-calendar-component-set is not VTODO only: %s", out)
+	}
+}

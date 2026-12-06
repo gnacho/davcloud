@@ -21,8 +21,11 @@
 package dav
 
 import (
+	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -372,17 +375,35 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) error {
 // handleMkcol creates a collection. MKCALENDAR always creates a calendar;
 // MKCOL takes the type from the body's resourcetype when present, and falls
 // back to the type of the endpoint.
+//
+// The properties of the body are applied, as RFC 4791 (MKCALENDAR) and RFC
+// 5689 (extended MKCOL) ask: the supported-calendar-component-set (a task app
+// creates a VTODO-only list), calendar-color, calendar-description and any
+// other client property are stored like PROPPATCH stores them. They used to
+// be dropped, so every new calendar offered events, tasks and journals and
+// lost the colour the client had just chosen.
 func (h *Handler) handleMkcol(w http.ResponseWriter, r *http.Request) error {
 	res, err := h.resolveForCreate(r)
 	if err != nil {
 		return err
 	}
 
-	var body mkcolBody
+	var raw []byte
 	if r.Body != nil {
-		if err := decodeXMLBody(r, &body); err != nil {
-			return bodyError(err, "dav: malformed request body")
+		raw, err = io.ReadAll(r.Body)
+		if err != nil {
+			return bodyError(err, "dav: cannot read the request body")
 		}
+	}
+	var body mkcolBody
+	var props struct {
+		Sets []propSetRemove `xml:"DAV: set"`
+	}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := xml.Unmarshal(raw, &body); err != nil {
+			return &davError{code: http.StatusBadRequest, msg: "dav: malformed request body"}
+		}
+		_ = xml.Unmarshal(raw, &props)
 	}
 	kind := h.Kind
 	if r.Method == "MKCALENDAR" {
@@ -401,13 +422,55 @@ func (h *Handler) handleMkcol(w http.ResponseWriter, r *http.Request) error {
 		ID:          res.coll,
 		Tag:         kind.collectionTag(),
 		DisplayName: name,
+		Extra:       map[string]string{},
 	}
 	if kind == KindCalendar {
 		c.Components = []string{"VEVENT", "VTODO", "VJOURNAL"}
+	}
+	for _, set := range props.Sets {
+		for _, v := range set.Prop.Values {
+			space, local := v.XMLName.Space, v.XMLName.Local
+			switch {
+			case space == nsDAV && (local == "resourcetype" || local == "displayname"):
+				// Handled above.
+			case space == nsCalDAV && local == "supported-calendar-component-set":
+				if comps := componentNames(v.Inner); kind == KindCalendar && len(comps) > 0 {
+					c.Components = comps
+				}
+			case space == nsCalDAV && local == "calendar-timezone":
+				// Protected for PROPPATCH here, but settable at creation.
+				c.Extra[radicaleKey(space, local)] = valueText(v.Inner)
+			case isProtectedProp(space, local):
+				// Server-managed: ignored rather than failing the creation.
+			default:
+				c.Extra[radicaleKey(space, local)] = valueText(v.Inner)
+			}
+		}
 	}
 	if err := h.Store.CreateCollection(res.user, c); err != nil {
 		return &davError{code: http.StatusMethodNotAllowed, msg: "dav: collection already exists"}
 	}
 	w.WriteHeader(http.StatusCreated)
 	return nil
+}
+
+// componentNames reads the names of a supported-calendar-component-set value
+// (<C:comp name="VTODO"/>...), upper-cased, skipping unknown components.
+func componentNames(inner string) []string {
+	var v struct {
+		Comps []struct {
+			Name string `xml:"name,attr"`
+		} `xml:"comp"` // any namespace: the fragment lost its prefix declarations
+	}
+	if err := xml.Unmarshal([]byte("<v>"+inner+"</v>"), &v); err != nil {
+		return nil
+	}
+	var out []string
+	for _, c := range v.Comps {
+		switch n := strings.ToUpper(strings.TrimSpace(c.Name)); n {
+		case "VEVENT", "VTODO", "VJOURNAL", "VFREEBUSY", "VAVAILABILITY":
+			out = append(out, n)
+		}
+	}
+	return out
 }
