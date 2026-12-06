@@ -69,6 +69,11 @@ data volume, Radicale "multifilesystem" layout
   indistinguishable from one written by Radicale - in both directions.
   Collection metadata lives in Radicale's own `.Radicale.props` files (same
   keys, including the comma separated supported-calendar-component-set).
+- **Sync history is a hidden directory**: each collection keeps the listing
+  behind its sync tokens in `.davcloud-sync/` (at most 100 snapshots, none
+  older than 30 days). Radicale never sees it (it skips any name with a
+  leading dot, the same rule that hides `.Radicale.props`), so it is ignored
+  on a rollback and it is not part of the data davcloud serves.
 - **Server-managed names are reserved**: a name with a leading dot (a
   collection's own `.Radicale.props`, the `.tmp-*` files of atomic writes) or a
   trailing tilde does not exist as far as clients are concerned. `PUT` on such a

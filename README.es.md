@@ -74,6 +74,12 @@ volumen de datos, layout "multifilesystem" de Radicale
   Los metadatos de colección viven en los `.Radicale.props` propios de
   Radicale (mismas claves, incluido el string separado por comas del
   supported-calendar-component-set).
+- **El historial de sync es un directorio oculto**: cada colección guarda en
+  `.davcloud-sync/` el listado que hay detrás de sus tokens de sincronización
+  (como mucho 100 instantáneas y ninguna de más de 30 días). Radicale no lo
+  ve nunca (descarta cualquier nombre que empiece por punto, la misma regla
+  que esconde `.Radicale.props`), así que se ignora en un rollback y no forma
+  parte de los datos que davcloud sirve.
 - **Los nombres que gestiona el servidor están reservados**: un nombre que
   empieza por punto (el `.Radicale.props` propio de cada colección, los ficheros
   `.tmp-*` de las escrituras atómicas) o que acaba en tilde no existe para los
