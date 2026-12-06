@@ -95,6 +95,7 @@ func newHandlerWithHeader(st *store.Store, uiDir, devUser, userHeader string, da
 		Store:       st,
 		Prefix:      "/caldav",
 		MaxItemSize: lim.ItemSize,
+		MaxExpand:   lim.Expand,
 		Legacy:      &caldav.Handler{Backend: calBackend, Prefix: "/caldav"},
 	}
 	cardHandler := &dav.Handler{

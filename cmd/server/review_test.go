@@ -294,3 +294,47 @@ func TestMkcalendarKeepsClientProperties(t *testing.T) {
 		t.Errorf("supported-calendar-component-set is not VTODO only: %s", out)
 	}
 }
+
+// TestFreeBusyQuery: the report was advertised but answered 400 (go-webdav
+// does not implement it).
+func TestFreeBusyQuery(t *testing.T) {
+	srv, _ := newTestServer(t)
+	coll := srv.URL + "/caldav/alice/def-calendar/"
+	ev := func(uid, extra, start, end string) string {
+		return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:" + uid +
+			"\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:" + start + "\r\nDTEND:" + end + "\r\n" + extra +
+			"END:VEVENT\r\nEND:VCALENDAR\r\n"
+	}
+	for name, data := range map[string]string{
+		"a.ics": ev("a", "", "20260105T090000Z", "20260105T100000Z"),
+		"b.ics": ev("b", "", "20260105T093000Z", "20260105T110000Z"),                       // overlaps a: merged
+		"c.ics": ev("c", "TRANSP:TRANSPARENT\r\n", "20260106T090000Z", "20260106T100000Z"), // free
+		"d.ics": ev("d", "STATUS:CANCELLED\r\n", "20260107T090000Z", "20260107T100000Z"),   // free
+		"e.ics": ev("e", "STATUS:TENTATIVE\r\n", "20260108T090000Z", "20260108T100000Z"),
+		"f.ics": ev("f", "RRULE:FREQ=WEEKLY;COUNT=3\r\n", "20251229T120000Z", "20251229T130000Z"), // instances on 5 and 12 Jan in range
+		"g.ics": ev("g", "", "20250101T090000Z", "20250101T100000Z"),                              // out of range
+	} {
+		if resp, out := do(t, "PUT", coll+name, data, nil); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("PUT %s = %d: %s", name, resp.StatusCode, out)
+		}
+	}
+	q := `<?xml version="1.0"?><C:free-busy-query xmlns:C="urn:ietf:params:xml:ns:caldav"><C:time-range start="20260101T000000Z" end="20260201T000000Z"/></C:free-busy-query>`
+	resp, out := do(t, "REPORT", coll, q, map[string]string{"Content-Type": "application/xml", "Depth": "1"})
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/calendar") {
+		t.Fatalf("free-busy-query = %d %s: %s", resp.StatusCode, resp.Header.Get("Content-Type"), out)
+	}
+	want := []string{
+		"FREEBUSY;FBTYPE=BUSY:20260105T090000Z/20260105T110000Z",
+		"FREEBUSY;FBTYPE=BUSY:20260105T120000Z/20260105T130000Z",
+		"FREEBUSY;FBTYPE=BUSY:20260112T120000Z/20260112T130000Z",
+		"FREEBUSY;FBTYPE=BUSY-TENTATIVE:20260108T090000Z/20260108T100000Z",
+	}
+	for _, line := range want {
+		if !strings.Contains(out, line) {
+			t.Errorf("missing %q in:\n%s", line, out)
+		}
+	}
+	if got := strings.Count(out, "FREEBUSY;"); got != len(want) {
+		t.Errorf("%d FREEBUSY lines, want %d:\n%s", got, len(want), out)
+	}
+}

@@ -56,11 +56,12 @@ func (h *Handler) handleReport(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return bodyError(err, "dav: cannot read the request body")
 	}
-	if name := reportRootName(raw); name.Space == nsDAV && name.Local == "sync-collection" {
-		if err := h.handleSyncCollection(w, r, raw); err != nil {
-			return err
-		}
-		return nil
+	name := reportRootName(raw)
+	if name.Space == nsDAV && name.Local == "sync-collection" {
+		return h.handleSyncCollection(w, r, raw)
+	}
+	if h.Kind == KindCalendar && name.Space == nsCalDAV && name.Local == "free-busy-query" {
+		return h.handleFreeBusy(w, r, raw)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	h.Legacy.ServeHTTP(w, r)

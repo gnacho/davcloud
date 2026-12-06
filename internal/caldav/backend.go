@@ -578,3 +578,13 @@ func (b *Backend) DeleteCalendarObject(ctx context.Context, path string) error {
 	}
 	return nil
 }
+
+// OverInstanceBudget reports whether expanding the recurrences of cal (a
+// VCALENDAR) over [start, end) would walk more than limit instances. It is the
+// guard of calendar-query, exported for the free-busy report.
+func OverInstanceBudget(cal *ical.Component, start, end time.Time, limit int) bool {
+	if limit <= 0 {
+		limit = defaultMaxExpandedInstances
+	}
+	return overInstanceBudget(cal, []timeRange{{start, end}}, limit)
+}

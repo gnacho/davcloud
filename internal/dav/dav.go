@@ -62,6 +62,9 @@ type Handler struct {
 	// MaxItemSize is the largest object body the endpoint accepts, in bytes
 	// (0 means no endpoint-level cap, only the request cap of the server).
 	MaxItemSize int64
+	// MaxExpand caps the recurrence instances the free-busy report expands
+	// per object (same budget as calendar-query; 0 means the default).
+	MaxExpand int
 }
 
 // resource is the resolved target of a request.
