@@ -2,10 +2,10 @@ package dav
 
 import (
 	"bytes"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/emersion/go-ical"
@@ -52,9 +52,12 @@ func (h *Handler) resolveForWrite(r *http.Request) (*resource, error) {
 }
 
 // validateItem parses the raw body and returns the item UID. It rejects
-// content that is not a parseable iCalendar or vCard stream, and, like
-// Radicale, a PUT whose resource name does not match the UID inside the data.
-func (h *Handler) validateItem(name string, raw []byte) (uid string, err error) {
+// content that is not a parseable iCalendar or vCard stream, objects without
+// UID and objects whose components carry different UIDs. The resource name is
+// free (RFC 4791/6352): iOS, Evolution and others use names that differ from
+// the UID, and Radicale accepts them; what must hold is that one UID lives
+// under one name only, which handlePut checks.
+func (h *Handler) validateItem(raw []byte) (uid string, err error) {
 	if h.Kind == KindCalendar {
 		cal, err := ical.NewDecoder(bytes.NewReader(raw)).Decode()
 		if err != nil {
@@ -98,14 +101,26 @@ func (h *Handler) validateItem(name string, raw []byte) (uid string, err error) 
 	if uid == "" {
 		return "", fmt.Errorf("dav: the calendar or address object has no UID")
 	}
-	// Radicale requires the resource name (minus extension) to equal the UID,
-	// so one UID can never be stored twice under different hrefs.
-	base := strings.TrimSuffix(name, ".ics")
-	base = strings.TrimSuffix(base, ".vcf")
-	if base != uid {
-		return "", fmt.Errorf("dav: the resource name %q does not match the UID %q", name, uid)
-	}
 	return uid, nil
+}
+
+// uidConflict answers a PUT that would store a UID twice in a collection, or
+// change the UID of an existing object: 409 with the CalDAV/CardDAV
+// no-uid-conflict precondition naming the object that holds the UID, as
+// Radicale does (RFC 4791 section 5.3.2.1, RFC 6352 section 6.3.2.1).
+func (h *Handler) uidConflict(w http.ResponseWriter, r *http.Request, res *resource, holder string) {
+	ns, prefix := nsCalDAV, "C"
+	if h.Kind == KindAddressBook {
+		ns, prefix = nsCardDAV, "CR"
+	}
+	href := ""
+	if holder != "" {
+		href = hrefElement(h.href(r, &resource{kind: h.Kind, user: res.user, coll: res.coll, item: holder}))
+	}
+	w.Header().Set("Content-Type", `application/xml; charset="utf-8"`)
+	w.WriteHeader(http.StatusConflict)
+	_, _ = w.Write([]byte(xml.Header + `<D:error xmlns:D="DAV:" xmlns:` + prefix + `="` + ns + `">` +
+		element(prefix+":no-uid-conflict", href) + `</D:error>`))
 }
 
 // matchPreconditions evaluates If-Match / If-None-Match against the current
@@ -157,16 +172,33 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return bodyError(err, "dav: cannot read the request body")
 	}
-	if _, err := h.validateItem(res.item, raw); err != nil {
+	uid, err := h.validateItem(raw)
+	if err != nil {
 		return &davError{code: http.StatusBadRequest, msg: err.Error()}
 	}
 
+	// The precondition check, the UID check and the write are one step: two
+	// clients racing on the same object (or two creates with If-None-Match:
+	// *) must not both succeed.
+	unlock := h.Store.LockCollection(res.user, res.coll)
+	defer unlock()
+
 	existingETag := ""
-	if e, err := h.Store.ItemETag(res.user, res.coll, res.item); err == nil {
-		existingETag = e
+	existing, err := h.Store.ReadItem(res.user, res.coll, res.item)
+	if err == nil {
+		existingETag = store.ETag(existing)
 	}
 	if err := matchPreconditions(r, existingETag); err != nil {
 		return err
+	}
+	if existing != nil {
+		if old := store.ObjectUID(existing); old != "" && old != uid {
+			h.uidConflict(w, r, res, res.item)
+			return nil
+		}
+	} else if holder, err := h.Store.FindUID(res.user, res.coll, uid); err == nil && holder != "" {
+		h.uidConflict(w, r, res, holder)
+		return nil
 	}
 
 	etag, err := h.Store.WriteItem(res.user, res.coll, res.item, raw)
@@ -174,6 +206,12 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) error {
 		return &davError{code: http.StatusInternalServerError, msg: fmt.Sprintf("dav: cannot write the item: %v", err)}
 	}
 	w.Header().Set("ETag", store.QuoteETag(etag))
+	if existing != nil {
+		// RFC 9110: 204 for a successful update, 201 only when the PUT created
+		// the resource (Radicale answers the same).
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
 	w.Header().Set("Location", h.href(r, res))
 	w.WriteHeader(http.StatusCreated)
 	return nil
@@ -199,15 +237,22 @@ func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) error {
 	etag := store.QuoteETag(store.ETag(raw))
 
 	w.Header().Set("ETag", etag)
+	inm := webdav.ConditionalMatch(r.Header.Get("If-None-Match"))
 	if mod, err := h.Store.ItemModTime(res.user, res.coll, res.item); err == nil {
 		lastMod := mod.UTC().Truncate(time.Second)
 		w.Header().Set("Last-Modified", lastMod.Format(http.TimeFormat))
-		if t, err := http.ParseTime(r.Header.Get("If-Modified-Since")); err == nil && !lastMod.After(t) {
-			w.WriteHeader(http.StatusNotModified)
-			return nil
+		// RFC 9110 section 13.1.3: If-Modified-Since is ignored when the
+		// request carries If-None-Match. The date has a one second
+		// resolution, so with both headers a change made within the same
+		// second as the client's copy used to be answered 304.
+		if !inm.IsSet() {
+			if t, err := http.ParseTime(r.Header.Get("If-Modified-Since")); err == nil && !lastMod.After(t) {
+				w.WriteHeader(http.StatusNotModified)
+				return nil
+			}
 		}
 	}
-	if inm := webdav.ConditionalMatch(r.Header.Get("If-None-Match")); inm.IsSet() {
+	if inm.IsSet() {
 		ok, err := inm.MatchETag(store.ETag(raw))
 		if err == nil && ok {
 			w.WriteHeader(http.StatusNotModified)

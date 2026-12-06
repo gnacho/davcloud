@@ -345,6 +345,18 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	if res.item != "" {
+		// A conditional DELETE (DAVx5 and others send If-Match with the ETag
+		// they last saw) must not remove an object another client changed in
+		// the meantime: 412, as Radicale answers.
+		unlock := h.Store.LockCollection(res.user, res.coll)
+		defer unlock()
+		current, err := h.Store.ItemETag(res.user, res.coll, res.item)
+		if err != nil {
+			return &davError{code: http.StatusNotFound, msg: "dav: object not found"}
+		}
+		if err := matchPreconditions(r, current); err != nil {
+			return err
+		}
 		if err := h.Store.DeleteItem(res.user, res.coll, res.item); err != nil {
 			return &davError{code: http.StatusNotFound, msg: "dav: object not found"}
 		}

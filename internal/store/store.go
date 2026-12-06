@@ -19,10 +19,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -123,6 +125,26 @@ func (c Collection) Prop(key string) (string, bool) {
 // Store is a root directory containing the Radicale collection tree.
 type Store struct {
 	Root string
+
+	// locks serialises the read-check-write sequences on one collection
+	// (conditional PUT/DELETE, PROPPATCH). Without them two clients could
+	// both pass If-Match or If-None-Match: * and the second write silently
+	// replaced the first. Striped by collection, so the set stays fixed in
+	// size whatever the number of users.
+	locks [64]sync.Mutex
+}
+
+// LockCollection takes the lock of a collection and returns its unlock. It
+// only serialises requests inside this process: like Radicale, the data
+// directory must be served by one server at a time.
+func (s *Store) LockCollection(user, coll string) func() {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(user))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(coll))
+	m := &s.locks[h.Sum32()%uint32(len(s.locks))]
+	m.Lock()
+	return m.Unlock
 }
 
 // New creates a Store, ensuring the root exists.
@@ -229,13 +251,48 @@ func (s *Store) EnsureUser(user string) error {
 	for _, c := range defaults {
 		p := filepath.Join(dir, c.ID)
 		if _, err := os.Stat(p); os.IsNotExist(err) {
-			if err := os.MkdirAll(p, 0o755); err != nil {
-				return err
-			}
-			if err := s.writeProps(p, c); err != nil {
+			if err := s.createCollectionDir(dir, c); err != nil && !errors.Is(err, os.ErrExist) {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// createCollectionDir creates the directory of collection c under the user
+// directory dir with its props already inside, in one atomic step: the props
+// are written in a hidden temporary directory that is then renamed into place.
+// A collection directory therefore never exists without its props. Before,
+// the first requests of a new user (clients sync several collections in
+// parallel) could see the default collection's directory before its props
+// were written and fail with 404/409. Returns os.ErrExist if the collection
+// already exists.
+func (s *Store) createCollectionDir(dir string, c Collection) error {
+	p := filepath.Join(dir, c.ID)
+	tmp, err := os.MkdirTemp(dir, ".tmp-coll-*")
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
+	if err := s.writeProps(tmp, c); err != nil {
+		_ = os.RemoveAll(tmp)
+		return err
+	}
+	if _, err := os.Stat(p); err == nil {
+		_ = os.RemoveAll(tmp)
+		return os.ErrExist
+	}
+	// rename(2) onto an existing non-empty directory fails, so a concurrent
+	// creator that got there first wins and this one reports ErrExist.
+	if err := os.Rename(tmp, p); err != nil {
+		_ = os.RemoveAll(tmp)
+		if _, statErr := os.Stat(filepath.Join(p, PropsFile)); statErr == nil {
+			return os.ErrExist
+		}
+		return err
 	}
 	return nil
 }
@@ -273,7 +330,9 @@ func (s *Store) ListCollections(user string) ([]Collection, error) {
 	}
 	var out []Collection
 	for _, e := range entries {
-		if !e.IsDir() {
+		// Reserved names (the .tmp-coll-* directories of a collection being
+		// created) are not collections.
+		if !e.IsDir() || !ValidName(e.Name()) {
 			continue
 		}
 		c, err := s.readCollection(filepath.Join(dir, e.Name()), e.Name())
@@ -309,14 +368,9 @@ func (s *Store) CreateCollection(user string, c Collection) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	p := filepath.Join(dir, c.ID)
-	if _, err := os.Stat(p); err == nil {
-		return os.ErrExist
-	}
-	if err := os.MkdirAll(p, 0o755); err != nil {
-		return err
-	}
-	return s.writeProps(p, c)
+	// Atomic: two concurrent MKCALENDARs of the same name used to both
+	// succeed, the second overwriting the first one's props.
+	return s.createCollectionDir(dir, c)
 }
 
 // DeleteCollection removes a collection directory entirely.
@@ -613,4 +667,60 @@ func pruneSyncDir(dir string) {
 	for _, sn := range snaps[syncKeep:] {
 		_ = os.Remove(filepath.Join(dir, sn.name))
 	}
+}
+
+// ObjectUID returns the UID of a stored calendar object or vCard without a full
+// parse: the first UID property of the first component at the depth where the
+// object lives (inside VCALENDAR for iCalendar, at the top for vCard). Nested
+// components such as VALARM, which may carry their own UID (RFC 9074), and
+// VTIMEZONE are skipped. Folded lines are unfolded first.
+func ObjectUID(raw []byte) string {
+	text := strings.NewReplacer("\r\n ", "", "\r\n\t", "", "\n ", "", "\n\t", "").Replace(string(raw))
+	depth, want := 0, 1 // vCard: UID at the top level
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimRight(line, "\r")
+		name, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		if i := strings.IndexByte(name, ';'); i >= 0 {
+			name = name[:i]
+		}
+		switch strings.ToUpper(name) {
+		case "BEGIN":
+			depth++
+			if depth == 1 && strings.EqualFold(strings.TrimSpace(value), "VCALENDAR") {
+				// iCalendar: the object's UID is in VCALENDAR > VEVENT|VTODO|...
+				// (a VCALENDAR-level UID, RFC 7986, is not the object's).
+				want = 2
+			}
+		case "END":
+			depth--
+		case "UID":
+			if depth == want {
+				return strings.TrimSpace(value)
+			}
+		}
+	}
+	return ""
+}
+
+// FindUID returns the name of the item of a collection whose UID is uid, or ""
+// if there is none. It reads every item: callers hold the collection lock and
+// use it only when a new item is created (Radicale's has_uid does the same).
+func (s *Store) FindUID(user, coll, uid string) (string, error) {
+	names, err := s.ListItems(user, coll)
+	if err != nil {
+		return "", err
+	}
+	for _, n := range names {
+		raw, err := s.ReadItem(user, coll, n)
+		if err != nil {
+			continue
+		}
+		if ObjectUID(raw) == uid {
+			return n, nil
+		}
+	}
+	return "", nil
 }

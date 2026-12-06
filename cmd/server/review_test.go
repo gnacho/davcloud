@@ -1,9 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // Tests for the fixes of the December 2026 review. Each one failed before its
@@ -143,5 +146,77 @@ func TestSyncCollectionUnknownTokenIs403(t *testing.T) {
 		if code != http.StatusForbidden || !strings.Contains(out, "valid-sync-token") {
 			t.Errorf("token %q = %d %s, want 403 valid-sync-token", tok, code, out)
 		}
+	}
+}
+
+// TestDeleteHonoursIfMatch: a DELETE carrying the ETag a client last saw must
+// not remove an object another client changed since (Radicale answers 412).
+func TestDeleteHonoursIfMatch(t *testing.T) {
+	srv, _ := newTestServer(t)
+	url := srv.URL + "/caldav/alice/def-calendar/e1.ics"
+	resp, _ := do(t, "PUT", url, testICS, nil)
+	etag := resp.Header.Get("ETag")
+	if resp, _ := do(t, "DELETE", url, "", map[string]string{"If-Match": `"stale"`}); resp.StatusCode != http.StatusPreconditionFailed {
+		t.Errorf("DELETE with a stale If-Match = %d, want 412", resp.StatusCode)
+	}
+	if resp, _ := do(t, "GET", url, "", nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the object is gone after a refused DELETE: %d", resp.StatusCode)
+	}
+	if resp, _ := do(t, "DELETE", url, "", map[string]string{"If-Match": etag}); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("DELETE with the current If-Match = %d, want 204", resp.StatusCode)
+	}
+}
+
+// TestConcurrentCreatesOnlyOneWins: If-None-Match: * is how clients create
+// without overwriting. Racing creates of the same name must not both succeed.
+func TestConcurrentCreatesOnlyOneWins(t *testing.T) {
+	srv, _ := newTestServer(t)
+	url := srv.URL + "/caldav/alice/def-calendar/e1.ics"
+	const n = 20
+	codes := make(chan int, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			body := strings.Replace(testICS, "SUMMARY:prueba", fmt.Sprintf("SUMMARY:cliente %d", i), 1)
+			req, _ := http.NewRequest("PUT", url, strings.NewReader(body))
+			req.Header.Set("If-None-Match", "*")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				codes <- 0
+				return
+			}
+			resp.Body.Close()
+			codes <- resp.StatusCode
+		}(i)
+	}
+	wg.Wait()
+	close(codes)
+	created := 0
+	for c := range codes {
+		switch c {
+		case http.StatusCreated:
+			created++
+		case http.StatusPreconditionFailed:
+		default:
+			t.Errorf("unexpected status %d", c)
+		}
+	}
+	if created != 1 {
+		t.Errorf("%d concurrent creates succeeded, want exactly 1", created)
+	}
+}
+
+// TestGetIfNoneMatchWinsOverIfModifiedSince: with both headers the ETag
+// decides (RFC 9110 section 13.1.3); the date has one second resolution.
+func TestGetIfNoneMatchWinsOverIfModifiedSince(t *testing.T) {
+	srv, _ := newTestServer(t)
+	url := srv.URL + "/caldav/alice/def-calendar/e1.ics"
+	do(t, "PUT", url, testICS, nil)
+	future := time.Now().Add(time.Hour).UTC().Format(http.TimeFormat)
+	resp, _ := do(t, "GET", url, "", map[string]string{"If-None-Match": `"not-the-current-etag"`, "If-Modified-Since": future})
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("GET with a stale If-None-Match = %d, want 200 (If-Modified-Since must be ignored)", resp.StatusCode)
 	}
 }

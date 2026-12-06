@@ -338,3 +338,33 @@ func TestSyncStateRoundTripAndPruning(t *testing.T) {
 		t.Errorf("ListItems = %v, want none", items)
 	}
 }
+
+func TestObjectUID(t *testing.T) {
+	cases := map[string]string{
+		"BEGIN:VCALENDAR\r\nUID:cal-level\r\nBEGIN:VTIMEZONE\r\nTZID:x\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nBEGIN:VALARM\r\nUID:alarm\r\nEND:VALARM\r\nUID:the-\r\n event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n": "the-event",
+		"BEGIN:VCARD\r\nVERSION:3.0\r\nUID;VALUE=text:card-1\r\nFN:x\r\nEND:VCARD\r\n": "card-1",
+		"BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:lf-only\nEND:VTODO\nEND:VCALENDAR\n":        "lf-only",
+		"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n":                                         "",
+	}
+	for raw, want := range cases {
+		if got := ObjectUID([]byte(raw)); got != want {
+			t.Errorf("ObjectUID(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestCreateCollectionIsAtomic(t *testing.T) {
+	s := New(t.TempDir())
+	c := Collection{ID: "nuevo", Tag: "VCALENDAR", DisplayName: "uno"}
+	if err := s.CreateCollection("alice", c); err != nil {
+		t.Fatal(err)
+	}
+	c.DisplayName = "dos"
+	if err := s.CreateCollection("alice", c); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("second CreateCollection = %v, want ErrExist", err)
+	}
+	got, _ := s.GetCollection("alice", "nuevo")
+	if got.DisplayName != "uno" {
+		t.Errorf("the second create overwrote the props: %q", got.DisplayName)
+	}
+}
