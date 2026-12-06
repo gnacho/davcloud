@@ -22,19 +22,31 @@ RUN CGO_ENABLED=0 go build -trimpath \
       -o /out/davcloud ./cmd/server
 
 # ── Runtime ─────────────────────────────────────────────────────────────────
-FROM alpine:3.21
+# The binary is fully static (CGO_ENABLED=0), so the runtime stage needs no
+# userland: no shell, no package manager, nothing an attacker could use after
+# a file write. Distroless static is pinned by digest because the tag itself
+# moves; bump the digest deliberately to pick up its CA bundle.
+#
+#   gcr.io/distroless/static-debian12:nonroot
+#   sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+#
+# Time zones are embedded in the binary (cmd/server/tzdata.go), so no tzdata
+# variant is needed. The CA bundle is unused today (a DAV server makes no
+# outbound TLS calls) but comes with the base.
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="davcloud" \
       org.opencontainers.image.description="CalDAV and CardDAV server over a Radicale-compatible data directory" \
       org.opencontainers.image.source="https://github.com/gnacho/davcloud" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
-RUN apk add --no-cache ca-certificates tzdata
 COPY --from=build /out/davcloud /usr/local/bin/davcloud
 COPY --from=ui /src/dist /app/ui
 ENV DAVCLOUD_ADDR=:5232     DAVCLOUD_DATA=/data
 VOLUME /data
 EXPOSE 5232
+# The base declares 65532; keep 1000 so bind-mounted volumes created with
+# --user "$(id -u):$(id -g)" and the documented invocation keep working.
 USER 1000:1000
 ENTRYPOINT ["/usr/local/bin/davcloud"]
 CMD ["-addr", ":5232", "-data-dir", "/data", "-ui-dir", "/app/ui"]

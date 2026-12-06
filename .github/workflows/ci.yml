@@ -100,3 +100,30 @@ jobs:
             --tag davcloud:ci .
       - name: The image runs and reports its version
         run: docker run --rm davcloud:ci -version
+      # The runtime stage is distroless: no shell, no package manager. If this
+      # ever succeeds, a userland slipped back into the image.
+      - name: The image has no shell
+        run: |
+          if docker run --rm --entrypoint /bin/sh davcloud:ci -c true; then
+            echo "::error::the runtime image has a shell"
+            exit 1
+          fi
+          echo "no shell in the image, as expected"
+      - name: The image starts with the documented entrypoint over a volume
+        run: |
+          mkdir -p "$RUNNER_TEMP/davcloud-data"
+          # The container runs as uid 1000 (see Dockerfile); the runner is not.
+          chmod 777 "$RUNNER_TEMP/davcloud-data"
+          docker run -d --name davcloud-ci \
+            -v "$RUNNER_TEMP/davcloud-data:/data" \
+            -p 127.0.0.1:5232:5232 \
+            davcloud:ci -addr :5232 -data-dir /data -ui-dir /app/ui -dev-user alice
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null -X PROPFIND -H 'Depth: 0' http://127.0.0.1:5232/caldav/; then
+              echo "PROPFIND answered"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs davcloud-ci
+          exit 1
