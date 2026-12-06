@@ -100,7 +100,7 @@ volumen de datos, layout "multifilesystem" de Radicale
 
 ## Cómo instalarlo
 
-Para compilarlo necesitas Go 1.24+ (`npm` solo si quieres la web UI). Sin base
+Para compilarlo necesitas Go 1.27.4+ (`npm` solo si quieres la web UI). Sin base
 de datos ni dependencias de runtime. Un binario de release o la imagen de
 contenedor ya se bastan solos.
 

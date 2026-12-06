@@ -94,7 +94,7 @@ data volume, Radicale "multifilesystem" layout
 
 ## How to install it
 
-To build it you need Go 1.24+ (plus `npm` for the web UI). No database, no
+To build it you need Go 1.27.4+ (plus `npm` for the web UI). No database, no
 runtime dependencies. A released binary or the container image is
 self-contained.
 
