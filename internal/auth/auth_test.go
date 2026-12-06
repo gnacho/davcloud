@@ -40,7 +40,7 @@ func request(t *testing.T, srv *httptest.Server, method string, headers map[stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	return resp.StatusCode
 }
 
