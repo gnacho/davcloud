@@ -12,11 +12,17 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The version go.mod asks for is the minimum a builder needs, and
+        # "stable" keeps the newest supported toolchain exercised too.
+        go: ["1.27.x", "stable"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: ${{ matrix.go }}
           cache: true
       - name: Vet
         run: go vet ./...
@@ -45,11 +51,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      # govulncheck@latest needs a recent toolchain; the module targets an
-      # older Go on purpose, so this job uses stable instead of go.mod.
+      # govulncheck maps standard-library advisories through the go directive,
+      # so this job must build against the same supported toolchain as the
+      # release artifacts.
       - uses: actions/setup-go@v7
         with:
-          go-version: "stable"
+          go-version-file: go.mod
           cache: true
       - name: govulncheck (bloquea)
         run: |

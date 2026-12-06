@@ -7,7 +7,7 @@ COPY web/ ./
 RUN npm run build
 
 # ── Backend build ───────────────────────────────────────────────────────────
-FROM golang:1.24-alpine AS build
+FROM golang:1.27-alpine AS build
 # Version metadata as build args, so the binary inside the image reports the
 # tag it was built from instead of "dev".
 ARG VERSION=dev
