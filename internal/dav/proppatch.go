@@ -239,6 +239,9 @@ func (h *Handler) renderPropPatchResponse(w http.ResponseWriter, r *http.Request
 	var order []string
 	next := 0
 	qname := func(space, local string) string {
+		if space == "" {
+			return local // no namespace: unprefixed, see renderMultiStatus
+		}
 		p, ok := prefixes[space]
 		if !ok {
 			switch space {

@@ -468,6 +468,13 @@ func (h *Handler) renderMultiStatusWithToken(r *http.Request, req *propfindReque
 	var order []string
 	next := 0
 	qname := func(space, local string) string {
+		if space == "" {
+			// A property in no namespace (a client can PROPPATCH one) is
+			// written unprefixed: the document declares no default namespace,
+			// so it stays in no namespace. Binding a prefix to "" is not
+			// allowed by XML Namespaces 1.0 and strict parsers reject it.
+			return local
+		}
 		p, ok := prefixes[space]
 		if !ok {
 			switch space {
@@ -547,7 +554,17 @@ func (h *Handler) renderMultiStatusWithToken(r *http.Request, req *propfindReque
 	} else {
 		decl = append(decl, fmt.Sprintf(`xmlns:CR="%s"`, esc(nsCardDAV)))
 	}
-	seenDecl := map[string]bool{nsDAV: true, nsCalDAV: true, nsCardDAV: true}
+	// Only the endpoint namespace is declared up front. The other one (C on
+	// CardDAV, CR on CalDAV) is declared like any other namespace when a
+	// property of it is echoed, typically as 404: clients discovering both
+	// services ask for calendar-home-set and addressbook-home-set in one
+	// PROPFIND, and an undeclared prefix made the whole answer malformed.
+	seenDecl := map[string]bool{nsDAV: true}
+	if h.Kind == KindCalendar {
+		seenDecl[nsCalDAV] = true
+	} else {
+		seenDecl[nsCardDAV] = true
+	}
 	for _, space := range order {
 		if seenDecl[space] {
 			continue
