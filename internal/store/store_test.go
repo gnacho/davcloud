@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -296,5 +297,74 @@ func TestReservedNamesAreRefused(t *testing.T) {
 	}
 	if len(items) != 1 || items[0] != "e1.ics" {
 		t.Errorf("ListItems = %v, want [e1.ics]", items)
+	}
+}
+
+func TestSyncStateRoundTripAndPruning(t *testing.T) {
+	s := New(t.TempDir())
+	if err := s.EnsureUser("alice"); err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.Repeat("ab", 32)
+	if err := s.SaveSyncState("alice", "def-calendar", tok, map[string]string{"a.ics": "1"}); err != nil {
+		t.Fatalf("SaveSyncState: %v", err)
+	}
+	got, err := s.LoadSyncState("alice", "def-calendar", tok)
+	if err != nil || got["a.ics"] != "1" {
+		t.Fatalf("LoadSyncState = %v, %v", got, err)
+	}
+	for _, bad := range []string{"", "../../x", strings.Repeat("A", 64), strings.Repeat("a", 63)} {
+		if err := s.SaveSyncState("alice", "def-calendar", bad, nil); err == nil {
+			t.Errorf("SaveSyncState accepted token %q", bad)
+		}
+		if _, err := s.LoadSyncState("alice", "def-calendar", bad); err == nil {
+			t.Errorf("LoadSyncState accepted token %q", bad)
+		}
+	}
+	// The history is bounded.
+	for i := 0; i < syncKeep+20; i++ {
+		tok := fmt.Sprintf("%064x", i+1)
+		if err := s.SaveSyncState("alice", "def-calendar", tok, map[string]string{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, _ := os.ReadDir(filepath.Join(s.Root, "collection-root", "alice", "def-calendar", SyncDir))
+	if len(entries) > syncKeep {
+		t.Errorf("%d snapshots kept, cap is %d", len(entries), syncKeep)
+	}
+	// The history directory is not an item.
+	items, _ := s.ListItems("alice", "def-calendar")
+	if len(items) != 0 {
+		t.Errorf("ListItems = %v, want none", items)
+	}
+}
+
+func TestObjectUID(t *testing.T) {
+	cases := map[string]string{
+		"BEGIN:VCALENDAR\r\nUID:cal-level\r\nBEGIN:VTIMEZONE\r\nTZID:x\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nBEGIN:VALARM\r\nUID:alarm\r\nEND:VALARM\r\nUID:the-\r\n event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n": "the-event",
+		"BEGIN:VCARD\r\nVERSION:3.0\r\nUID;VALUE=text:card-1\r\nFN:x\r\nEND:VCARD\r\n": "card-1",
+		"BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:lf-only\nEND:VTODO\nEND:VCALENDAR\n":        "lf-only",
+		"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n":                                         "",
+	}
+	for raw, want := range cases {
+		if got := ObjectUID([]byte(raw)); got != want {
+			t.Errorf("ObjectUID(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestCreateCollectionIsAtomic(t *testing.T) {
+	s := New(t.TempDir())
+	c := Collection{ID: "nuevo", Tag: "VCALENDAR", DisplayName: "uno"}
+	if err := s.CreateCollection("alice", c); err != nil {
+		t.Fatal(err)
+	}
+	c.DisplayName = "dos"
+	if err := s.CreateCollection("alice", c); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("second CreateCollection = %v, want ErrExist", err)
+	}
+	got, _ := s.GetCollection("alice", "nuevo")
+	if got.DisplayName != "uno" {
+		t.Errorf("the second create overwrote the props: %q", got.DisplayName)
 	}
 }

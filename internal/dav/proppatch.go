@@ -201,7 +201,10 @@ func (h *Handler) handleProppatch(w http.ResponseWriter, r *http.Request) error 
 	}
 
 	if !failed {
-		if err := h.Store.UpdateCollectionProps(res.user, res.coll, set, remove); err != nil {
+		unlock := h.Store.LockCollection(res.user, res.coll)
+		err := h.Store.UpdateCollectionProps(res.user, res.coll, set, remove)
+		unlock()
+		if err != nil {
 			return &davError{code: http.StatusInternalServerError, msg: fmt.Sprintf("dav: cannot update collection properties: %v", err)}
 		}
 	} else {
@@ -239,6 +242,9 @@ func (h *Handler) renderPropPatchResponse(w http.ResponseWriter, r *http.Request
 	var order []string
 	next := 0
 	qname := func(space, local string) string {
+		if space == "" {
+			return local // no namespace: unprefixed, see renderMultiStatus
+		}
 		p, ok := prefixes[space]
 		if !ok {
 			switch space {

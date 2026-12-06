@@ -1,6 +1,7 @@
 package caldav
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -124,4 +125,56 @@ func decodeCalendar(t *testing.T, ics string) *ical.Component {
 		t.Fatalf("decoding the fixture: %v", err)
 	}
 	return cal.Component
+}
+
+// TestBudgetCountsFromDTSTART: the library walks a rule from DTSTART, so an
+// old series through a short range costs the whole span since DTSTART.
+func TestBudgetCountsFromDTSTART(t *testing.T) {
+	hour := timeRange{
+		start: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		end:   time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC),
+	}
+	old := decodeCalendar(t, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n"+
+		"BEGIN:VEVENT\r\nUID:old\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:19700101T000000Z\r\n"+
+		"RRULE:FREQ=SECONDLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+	if !overInstanceBudget(old, []timeRange{hour}, defaultMaxExpandedInstances) {
+		t.Error("a secondly series started in 1970 fits the budget of a one hour query")
+	}
+	recent := decodeCalendar(t, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n"+
+		"BEGIN:VEVENT\r\nUID:recent\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20250101T090000Z\r\n"+
+		"RRULE:FREQ=DAILY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+	if overInstanceBudget(recent, []timeRange{hour}, defaultMaxExpandedInstances) {
+		t.Error("a daily series from last year is over the budget")
+	}
+	manyRDATE := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:rdates\r\nDTSTAMP:20260101T000000Z\r\nDTSTART:20260101T000000Z\r\nRDATE:" +
+		strings.TrimSuffix(strings.Repeat("20260101T000000Z,", 20), ",") + "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	if !overInstanceBudget(decodeCalendar(t, manyRDATE), []timeRange{hour}, 10) {
+		t.Error("an RDATE list longer than the budget fits it")
+	}
+}
+
+// TestBudgetCountsBYParts: BYxxx parts multiply the instances of each step,
+// and with them COUNT does not bound the walk.
+func TestBudgetCountsBYParts(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	decade := start.AddDate(10, 0, 0)
+	everyMinute := "FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYHOUR=" + seq(24) + ";BYMINUTE=" + seq(60)
+	if got := instanceBudget(everyMinute, start, decade); got <= defaultMaxExpandedInstances {
+		t.Errorf("a yearly rule expanded to every minute = %d, want over the budget", got)
+	}
+	if got := instanceBudget("FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=30;COUNT=1", start, decade); got <= defaultMaxExpandedInstances {
+		t.Errorf("an impossible secondly rule with COUNT=1 = %d, want over the budget (the walk runs to the end)", got)
+	}
+	if got := instanceBudget("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", start, start.AddDate(5, 0, 0)); got > defaultMaxExpandedInstances {
+		t.Errorf("workdays over five years = %d, want within the budget", got)
+	}
+}
+
+func seq(n int) string {
+	parts := make([]string, n)
+	for i := range parts {
+		parts[i] = strconv.Itoa(i)
+	}
+	return strings.Join(parts, ",")
 }

@@ -21,8 +21,11 @@
 package dav
 
 import (
+	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -59,6 +62,9 @@ type Handler struct {
 	// MaxItemSize is the largest object body the endpoint accepts, in bytes
 	// (0 means no endpoint-level cap, only the request cap of the server).
 	MaxItemSize int64
+	// MaxExpand caps the recurrence instances the free-busy report expands
+	// per object (same budget as calendar-query; 0 means the default).
+	MaxExpand int
 }
 
 // resource is the resolved target of a request.
@@ -200,22 +206,26 @@ func (h *Handler) collections(user string) ([]store.Collection, error) {
 	return out, nil
 }
 
-// ctag computes a collection tag: a value that changes whenever the collection
-// content changes, so clients can detect changes without listing every item.
-func (h *Handler) ctag(user, coll string) string {
+// collectionState lists a collection as name -> ETag and derives its tag: a
+// value that changes whenever the collection content changes, so clients can
+// detect changes without listing every item. The same value is the getctag
+// and the name of the sync token.
+func (h *Handler) collectionState(user, coll string) (map[string]string, string) {
 	names, err := h.Store.ListItems(user, coll)
 	if err != nil {
-		return ""
+		return nil, ""
 	}
+	state := make(map[string]string, len(names))
 	var sb strings.Builder
-	for _, n := range names {
+	for _, n := range names { // ListItems is sorted by name
 		etag, err := h.Store.ItemETag(user, coll, n)
 		if err != nil {
 			continue
 		}
+		state[n] = etag
 		fmt.Fprintf(&sb, "%s:%s\n", n, etag)
 	}
-	return store.ETag([]byte(sb.String()))
+	return state, store.ETag([]byte(sb.String()))
 }
 
 // ServeHTTP dispatches by method: the ones whose Radicale semantics differ
@@ -335,6 +345,18 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	if res.item != "" {
+		// A conditional DELETE (DAVx5 and others send If-Match with the ETag
+		// they last saw) must not remove an object another client changed in
+		// the meantime: 412, as Radicale answers.
+		unlock := h.Store.LockCollection(res.user, res.coll)
+		defer unlock()
+		current, err := h.Store.ItemETag(res.user, res.coll, res.item)
+		if err != nil {
+			return &davError{code: http.StatusNotFound, msg: "dav: object not found"}
+		}
+		if err := matchPreconditions(r, current); err != nil {
+			return err
+		}
 		if err := h.Store.DeleteItem(res.user, res.coll, res.item); err != nil {
 			return &davError{code: http.StatusNotFound, msg: "dav: object not found"}
 		}
@@ -350,17 +372,35 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) error {
 // handleMkcol creates a collection. MKCALENDAR always creates a calendar;
 // MKCOL takes the type from the body's resourcetype when present, and falls
 // back to the type of the endpoint.
+//
+// The properties of the body are applied, as RFC 4791 (MKCALENDAR) and RFC
+// 5689 (extended MKCOL) ask: the supported-calendar-component-set (a task app
+// creates a VTODO-only list), calendar-color, calendar-description and any
+// other client property are stored like PROPPATCH stores them. They used to
+// be dropped, so every new calendar offered events, tasks and journals and
+// lost the colour the client had just chosen.
 func (h *Handler) handleMkcol(w http.ResponseWriter, r *http.Request) error {
 	res, err := h.resolveForCreate(r)
 	if err != nil {
 		return err
 	}
 
-	var body mkcolBody
+	var raw []byte
 	if r.Body != nil {
-		if err := decodeXMLBody(r, &body); err != nil {
-			return bodyError(err, "dav: malformed request body")
+		raw, err = io.ReadAll(r.Body)
+		if err != nil {
+			return bodyError(err, "dav: cannot read the request body")
 		}
+	}
+	var body mkcolBody
+	var props struct {
+		Sets []propSetRemove `xml:"DAV: set"`
+	}
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := xml.Unmarshal(raw, &body); err != nil {
+			return &davError{code: http.StatusBadRequest, msg: "dav: malformed request body"}
+		}
+		_ = xml.Unmarshal(raw, &props)
 	}
 	kind := h.Kind
 	if r.Method == "MKCALENDAR" {
@@ -379,13 +419,55 @@ func (h *Handler) handleMkcol(w http.ResponseWriter, r *http.Request) error {
 		ID:          res.coll,
 		Tag:         kind.collectionTag(),
 		DisplayName: name,
+		Extra:       map[string]string{},
 	}
 	if kind == KindCalendar {
 		c.Components = []string{"VEVENT", "VTODO", "VJOURNAL"}
+	}
+	for _, set := range props.Sets {
+		for _, v := range set.Prop.Values {
+			space, local := v.XMLName.Space, v.XMLName.Local
+			switch {
+			case space == nsDAV && (local == "resourcetype" || local == "displayname"):
+				// Handled above.
+			case space == nsCalDAV && local == "supported-calendar-component-set":
+				if comps := componentNames(v.Inner); kind == KindCalendar && len(comps) > 0 {
+					c.Components = comps
+				}
+			case space == nsCalDAV && local == "calendar-timezone":
+				// Protected for PROPPATCH here, but settable at creation.
+				c.Extra[radicaleKey(space, local)] = valueText(v.Inner)
+			case isProtectedProp(space, local):
+				// Server-managed: ignored rather than failing the creation.
+			default:
+				c.Extra[radicaleKey(space, local)] = valueText(v.Inner)
+			}
+		}
 	}
 	if err := h.Store.CreateCollection(res.user, c); err != nil {
 		return &davError{code: http.StatusMethodNotAllowed, msg: "dav: collection already exists"}
 	}
 	w.WriteHeader(http.StatusCreated)
 	return nil
+}
+
+// componentNames reads the names of a supported-calendar-component-set value
+// (<C:comp name="VTODO"/>...), upper-cased, skipping unknown components.
+func componentNames(inner string) []string {
+	var v struct {
+		Comps []struct {
+			Name string `xml:"name,attr"`
+		} `xml:"comp"` // any namespace: the fragment lost its prefix declarations
+	}
+	if err := xml.Unmarshal([]byte("<v>"+inner+"</v>"), &v); err != nil {
+		return nil
+	}
+	var out []string
+	for _, c := range v.Comps {
+		switch n := strings.ToUpper(strings.TrimSpace(c.Name)); n {
+		case "VEVENT", "VTODO", "VJOURNAL", "VFREEBUSY", "VAVAILABILITY":
+			out = append(out, n)
+		}
+	}
+	return out
 }

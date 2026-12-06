@@ -74,6 +74,12 @@ volumen de datos, layout "multifilesystem" de Radicale
   Los metadatos de colección viven en los `.Radicale.props` propios de
   Radicale (mismas claves, incluido el string separado por comas del
   supported-calendar-component-set).
+- **El historial de sync es un directorio oculto**: cada colección guarda en
+  `.davcloud-sync/` el listado que hay detrás de sus tokens de sincronización
+  (como mucho 100 instantáneas y ninguna de más de 30 días). Radicale no lo
+  ve nunca (descarta cualquier nombre que empiece por punto, la misma regla
+  que esconde `.Radicale.props`), así que se ignora en un rollback y no forma
+  parte de los datos que davcloud sirve.
 - **Los nombres que gestiona el servidor están reservados**: un nombre que
   empieza por punto (el `.Radicale.props` propio de cada colección, los ficheros
   `.tmp-*` de las escrituras atómicas) o que acaba en tilde no existe para los
@@ -220,6 +226,21 @@ backup y rollback en [deploy/README.md](deploy/README.md)):
 
 El rollback es un cambio de servicio: para davcloud y arranca Radicale sobre
 el mismo volumen (layout y metadatos son byte-compatibles en ambos sentidos).
+
+**Secreto del proxy (recomendado).** La identidad es una cabecera, así que
+cualquiera que alcance el puerto puede actuar como cualquier usuario. `-addr`
+escucha por defecto en `127.0.0.1:5232`; si davcloud tiene que escuchar en una
+red compartida (una red de Docker, por ejemplo), fija además `-proxy-secret`
+(o `DAVCLOUD_PROXY_SECRET`) con un valor aleatorio y haz que el proxy lo añada a
+cada petición:
+
+```yaml
+          additional_headers:
+            - X-Script-Name: /caldav
+            - X-Davcloud-Proxy-Secret: <el mismo valor aleatorio>
+```
+
+Las peticiones sin él reciben 401 (salvo OPTIONS, que no toca datos).
 
 **Límites** (los valores por defecto están elegidos para coincidir con la
 configuración de Radicale):

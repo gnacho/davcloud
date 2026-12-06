@@ -45,6 +45,7 @@ type propstatElt struct {
 
 type responseElt struct {
 	Href      string        `xml:"href"`
+	Status    string        `xml:"status"` // set for members without propstat (sync-collection 404)
 	Propstats []propstatElt `xml:"propstat"`
 }
 
@@ -447,15 +448,35 @@ func TestPutGetAreByteIdentical(t *testing.T) {
 	}
 }
 
-// TestPutRejectsMismatchedUID mirrors Radicale: the resource name must match
-// the UID inside the data, so one UID cannot live under two hrefs.
-func TestPutRejectsMismatchedUID(t *testing.T) {
+// TestPutUIDRules: like Radicale (and RFC 4791/6352), the resource name is
+// free, but one UID lives under one name only and an object keeps its UID.
+// The name used to have to equal the UID, which rejected clients that name
+// objects their own way and left items migrated from Radicale under other
+// names read-only.
+func TestPutUIDRules(t *testing.T) {
 	srv, _ := newTestServer(t)
-	resp, body := do(t, "PUT", srv.URL+"/caldav/alice/def-calendar/otro-nombre.ics", testICS, map[string]string{
+	coll := srv.URL + "/caldav/alice/def-calendar/"
+	resp, body := do(t, "PUT", coll+"otro-nombre.ics", testICS, map[string]string{
 		"Content-Type": "text/calendar",
 	})
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("PUT with a name not matching the UID = %d, want 400: %s", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("PUT with a name that differs from the UID = %d, want 201: %s", resp.StatusCode, body)
+	}
+	// The same UID under a second name is a conflict naming the holder.
+	resp, body = do(t, "PUT", coll+"e1.ics", testICS, map[string]string{"Content-Type": "text/calendar"})
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(body, "no-uid-conflict") ||
+		!strings.Contains(body, "/caldav/alice/def-calendar/otro-nombre.ics") {
+		t.Errorf("PUT of a duplicate UID = %d %s, want 409 no-uid-conflict naming otro-nombre.ics", resp.StatusCode, body)
+	}
+	// An existing object cannot change its UID.
+	resp, body = do(t, "PUT", coll+"otro-nombre.ics", strings.Replace(testICS, "UID:e1", "UID:e9", 1), map[string]string{"Content-Type": "text/calendar"})
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("PUT changing the UID of an object = %d %s, want 409", resp.StatusCode, body)
+	}
+	// Updating it with the same UID is fine, and is a 204.
+	resp, body = do(t, "PUT", coll+"otro-nombre.ics", strings.Replace(testICS, "SUMMARY:prueba", "SUMMARY:cambio", 1), map[string]string{"Content-Type": "text/calendar"})
+	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("ETag") == "" {
+		t.Errorf("PUT update = %d (ETag %q) %s, want 204 with an ETag", resp.StatusCode, resp.Header.Get("ETag"), body)
 	}
 }
 
@@ -895,13 +916,13 @@ func TestSyncCollection(t *testing.T) {
 		t.Errorf("sync token changed without content changes: %q != %q", again.SyncToken, token)
 	}
 
-	// After a change, the stale token gets the full listing and a new token.
 	if resp, body := do(t, "PUT", coll+"e2.ics", strings.Replace(testICS, "UID:e1", "UID:e2", 1), map[string]string{"Content-Type": "text/calendar"}); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("PUT = %d: %s", resp.StatusCode, body)
 	}
+	// After a change, the old token gets only what changed since it.
 	third := sync(token)
-	if len(third.Responses) != 2 {
-		t.Errorf("sync with a stale token returned %d responses, want the full listing (2)", len(third.Responses))
+	if len(third.Responses) != 1 || third.Responses[0].Href != "/caldav/alice/def-calendar/e2.ics" {
+		t.Errorf("sync with an old token returned %v, want only the new item", hrefsOf(third))
 	}
 	if third.SyncToken == token {
 		t.Error("sync token did not change after a content change")

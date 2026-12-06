@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"davcloud/internal/store"
 )
@@ -183,5 +184,36 @@ func TestPathologicalRecurrenceQueryIsBounded(t *testing.T) {
 	}
 	if !strings.Contains(body, "pathological.ics") {
 		t.Errorf("the object itself was not returned: %s", body)
+	}
+}
+
+// TestOldSeriesQueryIsBounded: the library walks a rule from DTSTART, so a
+// secondly series started in 1970 queried over one hour used to bypass the
+// cap (the range alone looked cheap) and the request never finished. Without
+// the fix this test does not finish.
+func TestOldSeriesQueryIsBounded(t *testing.T) {
+	srv, _ := newTestServer(t)
+	old := strings.Replace(strings.Replace(icsWithDescription("viejo", 1),
+		"DTSTART:20260102T100000Z", "DTSTART:19700101T000000Z", 1),
+		"END:VEVENT", "RRULE:FREQ=SECONDLY\r\nEND:VEVENT", 1)
+	if resp, body := do(t, "PUT", srv.URL+"/caldav/alice/def-calendar/viejo.ics", old, nil); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("PUT = %d: %s", resp.StatusCode, body)
+	}
+	query := `<?xml version="1.0" encoding="utf-8"?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop><d:getetag/></d:prop>
+  <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">
+    <c:time-range start="20260101T000000Z" end="20260101T010000Z"/>
+  </c:comp-filter></c:comp-filter></c:filter>
+</c:calendar-query>`
+	start := time.Now()
+	resp, body := do(t, "REPORT", srv.URL+"/caldav/alice/def-calendar/", query, map[string]string{
+		"Content-Type": "application/xml", "Depth": "1",
+	})
+	if resp.StatusCode != http.StatusMultiStatus {
+		t.Fatalf("REPORT = %d: %s", resp.StatusCode, body)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("the query took %v", d)
 	}
 }

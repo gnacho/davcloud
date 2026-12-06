@@ -16,6 +16,7 @@ package auth
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"net/http"
 )
@@ -91,4 +92,32 @@ func ValidateHeaderName(name string) error {
 		}
 	}
 	return nil
+}
+
+// ProxySecretHeader is the header the authenticating proxy adds, carrying the
+// shared secret configured with -proxy-secret.
+const ProxySecretHeader = "X-Davcloud-Proxy-Secret"
+
+// ProxySecret is an optional second factor for the header contract. With an
+// empty secret it changes nothing. With a secret, every request (OPTIONS
+// aside, which touches no data) must carry it in ProxySecretHeader, so a
+// client that can reach the port but is not the proxy (another container on
+// the same Docker network, a process on the host) cannot impersonate users
+// by setting X-Remote-User. The OpenCloud proxy adds it with one more entry
+// in additional_headers.
+func ProxySecret(secret string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if secret == "" {
+			return next
+		}
+		want := []byte(secret)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodOptions &&
+				subtle.ConstantTimeCompare([]byte(r.Header.Get(ProxySecretHeader)), want) != 1 {
+				http.Error(w, "davcloud: request did not come through the authenticating proxy", http.StatusUnauthorized)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
