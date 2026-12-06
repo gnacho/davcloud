@@ -45,6 +45,7 @@ type propstatElt struct {
 
 type responseElt struct {
 	Href      string        `xml:"href"`
+	Status    string        `xml:"status"` // set for members without propstat (sync-collection 404)
 	Propstats []propstatElt `xml:"propstat"`
 }
 
@@ -895,13 +896,13 @@ func TestSyncCollection(t *testing.T) {
 		t.Errorf("sync token changed without content changes: %q != %q", again.SyncToken, token)
 	}
 
-	// After a change, the stale token gets the full listing and a new token.
 	if resp, body := do(t, "PUT", coll+"e2.ics", strings.Replace(testICS, "UID:e1", "UID:e2", 1), map[string]string{"Content-Type": "text/calendar"}); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("PUT = %d: %s", resp.StatusCode, body)
 	}
+	// After a change, the old token gets only what changed since it.
 	third := sync(token)
-	if len(third.Responses) != 2 {
-		t.Errorf("sync with a stale token returned %d responses, want the full listing (2)", len(third.Responses))
+	if len(third.Responses) != 1 || third.Responses[0].Href != "/caldav/alice/def-calendar/e2.ics" {
+		t.Errorf("sync with an old token returned %v, want only the new item", hrefsOf(third))
 	}
 	if third.SyncToken == token {
 		t.Error("sync token did not change after a content change")

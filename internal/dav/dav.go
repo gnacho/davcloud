@@ -200,22 +200,32 @@ func (h *Handler) collections(user string) ([]store.Collection, error) {
 	return out, nil
 }
 
-// ctag computes a collection tag: a value that changes whenever the collection
-// content changes, so clients can detect changes without listing every item.
-func (h *Handler) ctag(user, coll string) string {
+// collectionState lists a collection as name -> ETag and derives its tag: a
+// value that changes whenever the collection content changes, so clients can
+// detect changes without listing every item. The same value is the getctag
+// and the name of the sync token.
+func (h *Handler) collectionState(user, coll string) (map[string]string, string) {
 	names, err := h.Store.ListItems(user, coll)
 	if err != nil {
-		return ""
+		return nil, ""
 	}
+	state := make(map[string]string, len(names))
 	var sb strings.Builder
-	for _, n := range names {
+	for _, n := range names { // ListItems is sorted by name
 		etag, err := h.Store.ItemETag(user, coll, n)
 		if err != nil {
 			continue
 		}
+		state[n] = etag
 		fmt.Fprintf(&sb, "%s:%s\n", n, etag)
 	}
-	return store.ETag([]byte(sb.String()))
+	return state, store.ETag([]byte(sb.String()))
+}
+
+// ctag is the collection tag (see collectionState).
+func (h *Handler) ctag(user, coll string) string {
+	_, tag := h.collectionState(user, coll)
+	return tag
 }
 
 // ServeHTTP dispatches by method: the ones whose Radicale semantics differ

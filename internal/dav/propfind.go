@@ -222,8 +222,8 @@ func privileges() string {
 
 // supportedReports lists the REPORTs the server answers: the queries are
 // delegated to go-webdav, sync-collection is implemented in internal/dav
-// (RFC 6578, full sync when the token does not match, like Radicale's
-// multifilesystem storage).
+// (RFC 6578 deltas from recorded snapshots, 403 valid-sync-token for a token
+// it cannot resolve, like Radicale's multifilesystem storage).
 func supportedReports(kind Kind) string {
 	reports := []string{"calendar-query", "calendar-multiget", "free-busy-query"}
 	ns := "C:"
@@ -301,12 +301,14 @@ func (h *Handler) propsForResource(r *http.Request, res *resource) []propEntry {
 		for _, part := range strings.Split(collectionRT, "|") {
 			rt.WriteString(element(part, ""))
 		}
+		// One listing serves both values: the ctag is the token name.
+		token := h.syncToken(res.user, res.coll)
 		props := []propEntry{
 			{nsDAV, "resourcetype", rt.String()},
 			{nsDAV, "displayname", esc(res.collObj.DisplayName)},
 			{nsDAV, "getcontenttype", esc(h.contentType())},
-			{nsCS, "getctag", esc(h.ctag(res.user, res.coll))},
-			{nsDAV, "sync-token", esc(h.syncToken(res.user, res.coll))},
+			{nsCS, "getctag", esc(strings.TrimPrefix(token, syncTokenPrefix))},
+			{nsDAV, "sync-token", esc(token)},
 		}
 		if h.MaxItemSize > 0 {
 			// The cap the endpoint applies to a single object, announced so a
@@ -458,12 +460,13 @@ func (h *Handler) handlePropfind(w http.ResponseWriter, r *http.Request) error {
 // on the root element: DAV: is always D, the other known namespaces get
 // readable prefixes, and anything else gets nsN in order of appearance.
 func (h *Handler) renderMultiStatus(r *http.Request, req *propfindRequest, targets []*resource) []byte {
-	return h.renderMultiStatusWithToken(r, req, targets, "")
+	return h.renderMultiStatusWithToken(r, req, targets, nil, "")
 }
 
-// renderMultiStatusWithToken is renderMultiStatus plus a trailing sync-token,
-// used by REPORT sync-collection (RFC 6578).
-func (h *Handler) renderMultiStatusWithToken(r *http.Request, req *propfindRequest, targets []*resource, syncToken string) []byte {
+// renderMultiStatusWithToken is renderMultiStatus plus what REPORT
+// sync-collection needs (RFC 6578): one 404 response per removed member and a
+// trailing sync-token.
+func (h *Handler) renderMultiStatusWithToken(r *http.Request, req *propfindRequest, targets, removed []*resource, syncToken string) []byte {
 	prefixes := map[string]string{nsDAV: "D"}
 	var order []string
 	next := 0
@@ -543,6 +546,10 @@ func (h *Handler) renderMultiStatusWithToken(r *http.Request, req *propfindReque
 		}
 		sb.WriteString("</D:response>")
 		responses = append(responses, sb.String())
+	}
+	for _, res := range removed {
+		responses = append(responses, "<D:response>"+hrefElement(h.href(r, res))+
+			element("D:status", "HTTP/1.1 404 Not Found")+"</D:response>")
 	}
 
 	decl := []string{`xmlns:D="DAV:"`}

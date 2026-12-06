@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -493,3 +494,123 @@ func QuotedETag(data []byte) string { return QuoteETag(ETag(data)) }
 
 // QuoteETag quotes an already computed ETag.
 func QuoteETag(etag string) string { return `"` + etag + `"` }
+
+// ---------------------------------------------------------------------------
+// sync-collection history
+// ---------------------------------------------------------------------------
+
+// SyncDir is the per-collection directory holding the snapshots behind the
+// sync tokens. Its leading dot keeps it out of reach of clients (cleanName)
+// and out of Radicale's view: Radicale skips dot entries the same way, so a
+// rollback simply ignores it.
+const SyncDir = ".davcloud-sync"
+
+const (
+	// syncKeep bounds the snapshots kept per collection; syncMaxAge drops
+	// older ones (Radicale's max_sync_token_age defaults to 30 days). A
+	// client holding a pruned token gets 403 valid-sync-token and resyncs.
+	syncKeep   = 100
+	syncMaxAge = 30 * 24 * time.Hour
+)
+
+// validSyncName reports whether name is a token name this store issues (a
+// lowercase sha256 hex digest), so a client token never becomes a path.
+func validSyncName(name string) bool {
+	if len(name) != sha256.Size*2 {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// SaveSyncState records the item listing (name -> ETag) that a sync token
+// names, so a later sync-collection with that token can report exactly what
+// changed and what was deleted since. It is a no-op when the snapshot already
+// exists.
+func (s *Store) SaveSyncState(user, coll, token string, state map[string]string) error {
+	if !validSyncName(token) {
+		return fmt.Errorf("store: invalid sync token %q", token)
+	}
+	dir, err := s.collDir(user, coll)
+	if err != nil {
+		return err
+	}
+	sdir := filepath.Join(dir, SyncDir)
+	p := filepath.Join(sdir, token)
+	if _, err := os.Stat(p); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(sdir, 0o755); err != nil {
+		return err
+	}
+	b, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(p, b, 0o644); err != nil {
+		return err
+	}
+	pruneSyncDir(sdir)
+	return nil
+}
+
+// LoadSyncState returns the listing a token named, or os.ErrNotExist when the
+// token was never issued here or has been pruned.
+func (s *Store) LoadSyncState(user, coll, token string) (map[string]string, error) {
+	if !validSyncName(token) {
+		return nil, os.ErrNotExist
+	}
+	dir, err := s.collDir(user, coll)
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(filepath.Join(dir, SyncDir, token))
+	if err != nil {
+		return nil, err
+	}
+	state := map[string]string{}
+	if err := json.Unmarshal(b, &state); err != nil {
+		return nil, err
+	}
+	return state, nil
+}
+
+// pruneSyncDir drops snapshots older than syncMaxAge and keeps at most
+// syncKeep of the newest ones. Best effort: errors are ignored.
+func pruneSyncDir(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type snap struct {
+		name string
+		mod  time.Time
+	}
+	var snaps []snap
+	cutoff := time.Now().Add(-syncMaxAge)
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+			continue
+		}
+		snaps = append(snaps, snap{e.Name(), info.ModTime()})
+	}
+	if len(snaps) <= syncKeep {
+		return
+	}
+	sort.Slice(snaps, func(i, j int) bool { return snaps[i].mod.After(snaps[j].mod) })
+	for _, sn := range snaps[syncKeep:] {
+		_ = os.Remove(filepath.Join(dir, sn.name))
+	}
+}

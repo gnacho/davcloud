@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/xml"
 	"io"
+	"log"
 	"net/http"
+	"sort"
+	"strings"
 
 	"davcloud/internal/auth"
 )
@@ -13,11 +16,17 @@ import (
 // Radicale's "http://radicale.org/ns/sync/<token>".
 const syncTokenPrefix = "http://davcloud/ns/sync/"
 
-// syncToken is the current sync token of a collection. The multifilesystem
-// store keeps no change history, so the token is derived from the ctag: it
-// changes exactly when the collection content changes.
+// syncToken is the current sync token of a collection. It names the current
+// listing (name -> ETag), which is recorded so that a client presenting the
+// token later gets exactly the changes and deletions since then.
 func (h *Handler) syncToken(user, coll string) string {
-	return syncTokenPrefix + h.ctag(user, coll)
+	state, tag := h.collectionState(user, coll)
+	if state != nil {
+		if err := h.Store.SaveSyncState(user, coll, tag, state); err != nil {
+			log.Printf("dav: cannot record sync state of %s/%s: %v", user, coll, err)
+		}
+	}
+	return syncTokenPrefix + tag
 }
 
 // ---------------------------------------------------------------------------
@@ -68,11 +77,8 @@ type syncCollectionBody struct {
 	Prop      *propList `xml:"DAV: prop"`
 }
 
-// handleSyncCollection answers REPORT sync-collection. The semantics match
-// what Radicale's multifilesystem storage can provide: an unknown or stale
-// token gets a full sync (every item with its properties), and a current
-// token gets an empty response, so a client with no changes pending pays one
-// tiny request.
+// handleSyncCollection answers REPORT sync-collection (RFC 6578) from the
+// snapshots recorded under each issued token (see syncToken).
 func (h *Handler) handleSyncCollection(w http.ResponseWriter, r *http.Request, raw []byte) error {
 	// A client may sync a default collection before any listing.
 	if user := auth.User(r.Context()); user != "" {
@@ -97,19 +103,41 @@ func (h *Handler) handleSyncCollection(w http.ResponseWriter, r *http.Request, r
 	}
 
 	token := h.syncToken(res.user, res.coll)
+	current, _ := h.collectionState(res.user, res.coll)
 
-	// Only the changes since the client token are reported; without a change
-	// history the only honest answer to a stale token is the full listing.
-	var targets []*resource
-	if body.SyncToken != token {
-		names, err := h.Store.ListItems(res.user, res.coll)
-		if err != nil {
-			return &davError{code: http.StatusInternalServerError, msg: "dav: cannot list the collection"}
+	// RFC 6578: an empty token asks for the full listing; a known token gets
+	// the members added or changed since (200) and the ones removed (404); a
+	// token the server cannot resolve is answered 403 valid-sync-token, which
+	// makes the client start over with an empty token. Radicale behaves the
+	// same way. Answering a stale token with the full listing (the previous
+	// behaviour) never reported deletions, so items deleted on one device
+	// stayed forever on the others.
+	var targets, removed []*resource
+	item := func(name string) *resource {
+		return &resource{kind: h.Kind, user: res.user, coll: res.coll, collObj: res.collObj, item: name}
+	}
+	switch {
+	case body.SyncToken == "":
+		for _, n := range sortedKeys(current) {
+			targets = append(targets, item(n))
 		}
-		for _, n := range names {
-			targets = append(targets, &resource{
-				kind: h.Kind, user: res.user, coll: res.coll, collObj: res.collObj, item: n,
-			})
+	case body.SyncToken == token:
+		// Nothing changed.
+	default:
+		old, err := h.Store.LoadSyncState(res.user, res.coll, strings.TrimPrefix(body.SyncToken, syncTokenPrefix))
+		if !strings.HasPrefix(body.SyncToken, syncTokenPrefix) || err != nil {
+			writeDavError(w, http.StatusForbidden, "valid-sync-token")
+			return nil
+		}
+		for _, n := range sortedKeys(current) {
+			if old[n] != current[n] {
+				targets = append(targets, item(n))
+			}
+		}
+		for _, n := range sortedKeys(old) {
+			if _, ok := current[n]; !ok {
+				removed = append(removed, item(n))
+			}
 		}
 	}
 
@@ -122,6 +150,23 @@ func (h *Handler) handleSyncCollection(w http.ResponseWriter, r *http.Request, r
 	w.Header().Set("DAV", davHeader(h.Kind))
 	w.WriteHeader(http.StatusMultiStatus)
 	_, _ = w.Write([]byte(xml.Header))
-	_, _ = w.Write(h.renderMultiStatusWithToken(r, req, targets, token))
+	_, _ = w.Write(h.renderMultiStatusWithToken(r, req, targets, removed, token))
 	return nil
+}
+
+func sortedKeys(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// writeDavError answers with a DAV:error body naming the failed precondition
+// (RFC 4918, section 16), e.g. valid-sync-token.
+func writeDavError(w http.ResponseWriter, code int, condition string) {
+	w.Header().Set("Content-Type", `application/xml; charset="utf-8"`)
+	w.WriteHeader(code)
+	_, _ = w.Write([]byte(xml.Header + `<D:error xmlns:D="DAV:"><D:` + condition + `/></D:error>`))
 }
