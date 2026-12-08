@@ -726,6 +726,65 @@ func TestReportTimeRangeExpandsRecurrences(t *testing.T) {
 	}
 }
 
+// TestReportTimeRangeUnboundedEndAndOverlap covers issue #63: a recurring
+// event must match a time-range whose window starts inside the event's body
+// (overlap), and must survive a time-range with a start but no end (the zero
+// end used to drop every recurring master).
+func TestReportTimeRangeUnboundedEndAndOverlap(t *testing.T) {
+	srv, _ := newTestServer(t)
+	coll := srv.URL + "/caldav/alice/def-calendar/"
+
+	weekly := "BEGIN:VCALENDAR\r\n" +
+		"VERSION:2.0\r\n" +
+		"PRODID:-//davcloud//test//EN\r\n" +
+		"BEGIN:VEVENT\r\n" +
+		"UID:overlap\r\n" +
+		"DTSTAMP:20261026T120000Z\r\n" +
+		"DTSTART;TZID=Europe/Vienna:20261026T161500\r\n" +
+		"DTEND;TZID=Europe/Vienna:20261026T171500\r\n" +
+		"RRULE:FREQ=WEEKLY;UNTIL=20270428T215959Z;BYDAY=MO\r\n" +
+		"SUMMARY:Serie con solape\r\n" +
+		"END:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	if resp, body := do(t, "PUT", coll+"overlap.ics", weekly, map[string]string{"Content-Type": "text/calendar"}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("PUT = %d: %s", resp.StatusCode, body)
+	}
+
+	query := func(start, end string) []string {
+		t.Helper()
+		tr := `<C:time-range start="` + start + `"`
+		if end != "" {
+			tr += ` end="` + end + `"`
+		}
+		tr += "/>"
+		body := `<?xml version="1.0"?>
+<C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:">
+  <D:prop><D:getetag/></D:prop>
+  <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT">
+    ` + tr + `
+  </C:comp-filter></C:comp-filter></C:filter>
+</C:calendar-query>`
+		resp, out := do(t, "REPORT", coll, body, map[string]string{"Content-Type": "application/xml", "Depth": "1"})
+		if resp.StatusCode != http.StatusMultiStatus {
+			t.Fatalf("REPORT = %d, want 207: %s", resp.StatusCode, out)
+		}
+		return hrefsOf(parseMultiStatus(t, out))
+	}
+
+	// A start with no end must keep the recurring master (it was dropped).
+	if hrefs := strings.Join(query("20200101T000000Z", ""), " "); !strings.Contains(hrefs, "overlap.ics") {
+		t.Errorf("start-only query dropped the recurring event: %v", hrefs)
+	}
+	// A window that starts inside the body (15:15-16:15 UTC) must match.
+	if hrefs := strings.Join(query("20261214T160000Z", "20261214T170000Z"), " "); !strings.Contains(hrefs, "overlap.ics") {
+		t.Errorf("overlap window missed the recurring event: %v", hrefs)
+	}
+	// A window after the body must not match.
+	if hrefs := strings.Join(query("20261214T170000Z", "20261214T180000Z"), " "); strings.Contains(hrefs, "overlap.ics") {
+		t.Errorf("the recurring event leaked into a window after its body: %v", hrefs)
+	}
+}
+
 // TestReportTimeRangeToleratesBrokenRRULE documents the failure mode the
 // library has on its own: an event whose RRULE cannot be expanded must not
 // kill the whole query with a 500; the event is evaluated as non recurring.
