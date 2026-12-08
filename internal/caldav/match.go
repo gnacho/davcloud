@@ -24,8 +24,8 @@ import (
 	"time"
 
 	"github.com/emersion/go-ical"
-	"github.com/teambition/rrule-go"
 	webdavcaldav "github.com/emersion/go-webdav/caldav"
+	"github.com/teambition/rrule-go"
 )
 
 // matchFilter reports whether the calendar object matches the query filter.
