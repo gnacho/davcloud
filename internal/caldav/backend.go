@@ -386,7 +386,14 @@ func overInstanceBudget(comp *ical.Component, ranges []timeRange, limit int) boo
 			if !dtstart.IsZero() && dtstart.Before(from) {
 				from = dtstart
 			}
-			if instanceBudget(rule.Value, from, r.end) > limit {
+			end := r.end
+			if end.IsZero() {
+				// An unbounded range is matched with rset.After(start-dur):
+				// the cost is walking from DTSTART up to the range start, so
+				// budget that span instead of an infinite one.
+				end = r.start
+			}
+			if instanceBudget(rule.Value, from, end) > limit {
 				return true
 			}
 		}

@@ -20,19 +20,19 @@ import (
 // keep exactly what is stored.
 func matchCalendarObject(filter webdavcaldav.CompFilter, obj *webdavcaldav.CalendarObject) (bool, error) {
 	if !hasOverrides(obj.Data.Component) {
-		return webdavcaldav.Match(filter, obj)
+		return matchFilter(filter, obj)
 	}
 	clone, err := cloneCalendar(obj.Data)
 	if err != nil {
 		// Never drop the object because its copy could not be built: match it
-		// with the library's rules, as before.
-		return webdavcaldav.Match(filter, obj)
+		// with the local matcher's rules, as before.
+		return matchFilter(filter, obj)
 	}
 	applyOverridesToRule(clone.Component)
 
 	shallow := *obj
 	shallow.Data = clone
-	return webdavcaldav.Match(filter, &shallow)
+	return matchFilter(filter, &shallow)
 }
 
 // hasOverrides reports whether the object carries exceptions.
