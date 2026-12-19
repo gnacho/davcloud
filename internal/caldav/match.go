@@ -41,6 +41,12 @@ func match(filter webdavcaldav.CompFilter, comp *ical.Component) (bool, error) {
 	if comp.Name != filter.Name {
 		return filter.IsNotDefined, nil
 	}
+	// The component is there, so a filter asking for its absence cannot match
+	// (RFC 4791 9.7.1). Reachable for the top-level VCALENDAR filter; nested
+	// ones are answered in matchCompFilter.
+	if filter.IsNotDefined {
+		return false, nil
+	}
 
 	var zeroDate time.Time
 	if filter.Start != zeroDate {
@@ -74,29 +80,63 @@ func match(filter webdavcaldav.CompFilter, comp *ical.Component) (bool, error) {
 }
 
 func matchCompFilter(filter webdavcaldav.CompFilter, comp *ical.Component) (bool, error) {
-	var matches []*ical.Component
+	// A filter asking for the component's absence is answered by name alone:
+	// delegating to match would ask every child "do you not exist?", and a
+	// child of some other name would answer yes.
+	if filter.IsNotDefined {
+		for _, child := range comp.Children {
+			if child.Name == filter.Name {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
 
 	for _, child := range comp.Children {
 		match, err := match(filter, child)
 		if err != nil {
 			return false, err
-		} else if match {
-			matches = append(matches, child)
+		}
+		if match {
+			return true, nil
 		}
 	}
-	if len(matches) == 0 {
-		return filter.IsNotDefined, nil
-	}
-	return true, nil
+	return false, nil
 }
 
+// matchPropFilter reports whether a property filter matches the component.
+//
+// A property may legitimately appear several times - ATTENDEE, CATEGORIES,
+// COMMENT, RELATED-TO, RESOURCES - and Props.Get returns only the first, so
+// every instance is tested and one match is enough. Filtering by ATTENDEE used
+// to see the first guest and nobody else.
 func matchPropFilter(filter webdavcaldav.PropFilter, comp *ical.Component) (bool, error) {
-	// TODO: this only matches first field, there can be multiple
-	field := comp.Props.Get(filter.Name)
-	if field == nil {
+	fields := comp.Props.Values(filter.Name)
+	if len(fields) == 0 {
 		return filter.IsNotDefined, nil
 	}
+	// The property is there, so a filter asking for its absence cannot match
+	// (RFC 4791 9.7.2). matchParamFilter already answers its own level this
+	// way; this level used to fall through to "property exists" and report a
+	// match instead.
+	if filter.IsNotDefined {
+		return false, nil
+	}
 
+	for i := range fields {
+		match, err := matchPropInstance(filter, &fields[i])
+		if err != nil {
+			return false, err
+		}
+		if match {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// matchPropInstance applies a property filter to one instance of the property.
+func matchPropInstance(filter webdavcaldav.PropFilter, field *ical.Prop) (bool, error) {
 	for _, paramFilter := range filter.ParamFilter {
 		if !matchParamFilter(paramFilter, field) {
 			return false, nil
@@ -105,18 +145,10 @@ func matchPropFilter(filter webdavcaldav.PropFilter, comp *ical.Component) (bool
 
 	var zeroDate time.Time
 	if filter.Start != zeroDate {
-		match, err := matchPropTimeRange(filter.Start, filter.End, field)
-		if err != nil {
-			return false, err
-		}
-		if !match {
-			return false, nil
-		}
-	} else if filter.TextMatch != nil {
-		if !matchTextMatch(*filter.TextMatch, field.Value) {
-			return false, nil
-		}
-		return true, nil
+		return matchPropTimeRange(filter.Start, filter.End, field)
+	}
+	if filter.TextMatch != nil {
+		return matchTextMatch(*filter.TextMatch, field.Value), nil
 	}
 	// empty prop-filter, property exists
 	return true, nil
@@ -241,11 +273,35 @@ func matchParamFilter(filter webdavcaldav.ParamFilter, field *ical.Prop) bool {
 	return true
 }
 
+// matchTextMatch reports whether value satisfies a text-match.
+//
+// RFC 4791 9.7.5 gives collation a default of i;ascii-casemap - "the default
+// used if this attribute is not specified" - so the comparison folds ASCII
+// case. The attribute itself cannot be honoured here: go-webdav v0.7.0 parses
+// it and then drops it in decodePropFilter, so the backend only ever receives
+// the text (issue #67). Implementing the default is therefore both correct for
+// every request that omits the attribute and all that can be done locally.
+//
+// NegateCondition is lost in those same three lines and is always false. The
+// branch stays so that fixing the decode needs no change here.
 func matchTextMatch(txt webdavcaldav.TextMatch, value string) bool {
-	// TODO: handle text-match collation attribute
-	match := strings.Contains(value, txt.Text)
+	match := strings.Contains(asciiFold(value), asciiFold(txt.Text))
 	if txt.NegateCondition {
 		match = !match
 	}
 	return match
+}
+
+// asciiFold lowercases A-Z and leaves every other byte alone, which is what
+// i;ascii-casemap does. strings.ToLower would fold non-ASCII letters too,
+// which is i;unicode-casemap: a different collation, and not the default.
+// Bytes of a multi-byte UTF-8 sequence are all >= 0x80, so they are untouched.
+func asciiFold(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
