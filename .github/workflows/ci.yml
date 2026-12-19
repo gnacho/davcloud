@@ -17,7 +17,7 @@ jobs:
       matrix:
         # The version go.mod asks for is the minimum a builder needs, and
         # "stable" keeps the newest supported toolchain exercised too.
-        go: ["1.27.4", "stable"]
+        go: ["1.27.5", "stable"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
