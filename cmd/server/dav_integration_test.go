@@ -1428,3 +1428,177 @@ func TestServerManagedNamesAreUnreachable(t *testing.T) {
 		t.Error("the listing exposes the metadata file")
 	}
 }
+
+// seedFilterFixtures writes two events used by the prop-filter tests: one with
+// mixed-case text, two attendees and a location, and one with none of those.
+func seedFilterFixtures(t *testing.T, coll string) {
+	t.Helper()
+	dentist := "BEGIN:VCALENDAR\r\n" +
+		"VERSION:2.0\r\n" +
+		"PRODID:-//davcloud//test//EN\r\n" +
+		"BEGIN:VEVENT\r\n" +
+		"UID:dentista\r\n" +
+		"DTSTAMP:20260101T000000Z\r\n" +
+		"DTSTART:20261210T090000Z\r\n" +
+		"DTEND:20261210T100000Z\r\n" +
+		"SUMMARY:Dentist appointment\r\n" +
+		"LOCATION:Clinica Central\r\n" +
+		"ATTENDEE:mailto:ana@example.org\r\n" +
+		"ATTENDEE:mailto:bruno@example.org\r\n" +
+		"END:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	offsite := "BEGIN:VCALENDAR\r\n" +
+		"VERSION:2.0\r\n" +
+		"PRODID:-//davcloud//test//EN\r\n" +
+		"BEGIN:VEVENT\r\n" +
+		"UID:offsite\r\n" +
+		"DTSTAMP:20260101T000000Z\r\n" +
+		"DTSTART:20270315T090000Z\r\n" +
+		"DTEND:20270315T170000Z\r\n" +
+		"SUMMARY:Team offsite\r\n" +
+		"END:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	for _, tc := range []struct{ name, data string }{
+		{"dentista.ics", dentist},
+		{"offsite.ics", offsite},
+	} {
+		if resp, body := do(t, "PUT", coll+tc.name, tc.data, map[string]string{"Content-Type": "text/calendar"}); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("PUT %s = %d: %s", tc.name, resp.StatusCode, body)
+		}
+	}
+}
+
+// queryEventFilter runs a calendar-query whose VEVENT comp-filter contains the
+// given XML, and returns the matching hrefs joined by a space.
+func queryEventFilter(t *testing.T, coll, inner string) string {
+	t.Helper()
+	body := `<?xml version="1.0"?>
+<C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:">
+  <D:prop><D:getetag/></D:prop>
+  <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT">` +
+		inner + `</C:comp-filter></C:comp-filter></C:filter>
+</C:calendar-query>`
+	resp, out := do(t, "REPORT", coll, body, map[string]string{"Content-Type": "application/xml", "Depth": "1"})
+	if resp.StatusCode != http.StatusMultiStatus {
+		t.Fatalf("REPORT = %d, want 207: %s", resp.StatusCode, out)
+	}
+	return strings.Join(hrefsOf(parseMultiStatus(t, out)), " ")
+}
+
+// TestReportTextMatchFoldsAsciiCase covers issue #65. RFC 4791 9.7.5 gives
+// collation a default of i;ascii-casemap, so text-match folds ASCII case. It
+// used to compare bytes, which made every search in a client case-sensitive:
+// looking for "dentist" found nothing when the event said "Dentist".
+func TestReportTextMatchFoldsAsciiCase(t *testing.T) {
+	srv, _ := newTestServer(t)
+	coll := srv.URL + "/caldav/alice/def-calendar/"
+	seedFilterFixtures(t, coll)
+
+	textMatch := func(prop, text string) string {
+		return `<C:prop-filter name="` + prop + `"><C:text-match>` + text + `</C:text-match></C:prop-filter>`
+	}
+
+	for _, tc := range []struct{ name, prop, text, want, unwanted string }{
+		{"the stored capitalisation", "SUMMARY", "Dentist", "dentista.ics", "offsite.ics"},
+		{"all lowercase", "SUMMARY", "dentist", "dentista.ics", "offsite.ics"},
+		{"all uppercase", "SUMMARY", "DENTIST", "dentista.ics", "offsite.ics"},
+		{"mixed case in the middle of a word", "SUMMARY", "oFFsiTe", "offsite.ics", "dentista.ics"},
+		{"a location whose first letter is capitalised", "LOCATION", "clinica", "dentista.ics", "offsite.ics"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hrefs := queryEventFilter(t, coll, textMatch(tc.prop, tc.text))
+			if !strings.Contains(hrefs, tc.want) {
+				t.Errorf("%s %q did not match %s: %q", tc.prop, tc.text, tc.want, hrefs)
+			}
+			if strings.Contains(hrefs, tc.unwanted) {
+				t.Errorf("%s %q matched %s as well: %q", tc.prop, tc.text, tc.unwanted, hrefs)
+			}
+		})
+	}
+
+	// Case folding must not turn the filter into a match-everything.
+	if hrefs := queryEventFilter(t, coll, textMatch("SUMMARY", "root canal")); hrefs != "" {
+		t.Errorf("a text nobody stores matched something: %q", hrefs)
+	}
+
+	// i;ascii-casemap folds ASCII only, so an accented letter is not a
+	// different case of its unaccented form.
+	if hrefs := queryEventFilter(t, coll, textMatch("LOCATION", "clínica")); strings.Contains(hrefs, "dentista.ics") {
+		t.Errorf("the accented spelling matched the unaccented one, which is unicode-casemap, not the default collation: %q", hrefs)
+	}
+}
+
+// TestReportIsNotDefinedMatchesOnlyWhatIsMissing covers issue #66. A filter
+// asking for a property or component to be absent used to report a match for
+// the objects that do define it, so it returned the exact complement of the
+// right answer.
+func TestReportIsNotDefinedMatchesOnlyWhatIsMissing(t *testing.T) {
+	srv, _ := newTestServer(t)
+	coll := srv.URL + "/caldav/alice/def-calendar/"
+	seedFilterFixtures(t, coll)
+
+	// Only offsite.ics has no LOCATION.
+	hrefs := queryEventFilter(t, coll, `<C:prop-filter name="LOCATION"><C:is-not-defined/></C:prop-filter>`)
+	if strings.Contains(hrefs, "dentista.ics") {
+		t.Errorf("an event with LOCATION:Clinica Central matched a filter asking for no LOCATION: %q", hrefs)
+	}
+	if !strings.Contains(hrefs, "offsite.ics") {
+		t.Errorf("the event without a LOCATION is missing: %q", hrefs)
+	}
+
+	// Both events do define SUMMARY, so nothing may match.
+	if hrefs := queryEventFilter(t, coll, `<C:prop-filter name="SUMMARY"><C:is-not-defined/></C:prop-filter>`); hrefs != "" {
+		t.Errorf("every event has a SUMMARY, yet a filter for its absence matched: %q", hrefs)
+	}
+
+	// The same question one level up: these objects contain a VEVENT and no
+	// VTODO. A bare comp-filter is used, since RFC 4791 9.7.1 forbids pairing
+	// is-not-defined with anything else.
+	bare := func(name, inner string) string {
+		return `<?xml version="1.0"?>
+<C:calendar-query xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:">
+  <D:prop><D:getetag/></D:prop>
+  <C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="` + name + `">` +
+			inner + `</C:comp-filter></C:comp-filter></C:filter>
+</C:calendar-query>`
+	}
+	ask := func(name, inner string) string {
+		t.Helper()
+		resp, out := do(t, "REPORT", coll, bare(name, inner), map[string]string{"Content-Type": "application/xml", "Depth": "1"})
+		if resp.StatusCode != http.StatusMultiStatus {
+			t.Fatalf("REPORT = %d, want 207: %s", resp.StatusCode, out)
+		}
+		return strings.Join(hrefsOf(parseMultiStatus(t, out)), " ")
+	}
+
+	if hrefs := ask("VTODO", `<C:is-not-defined/>`); !strings.Contains(hrefs, "dentista.ics") || !strings.Contains(hrefs, "offsite.ics") {
+		t.Errorf("neither object has a VTODO, so both should match its absence: %q", hrefs)
+	}
+	if hrefs := ask("VEVENT", `<C:is-not-defined/>`); hrefs != "" {
+		t.Errorf("both objects contain a VEVENT, yet a filter for its absence matched: %q", hrefs)
+	}
+}
+
+// TestReportPropFilterTestsEveryInstance covers issue #68. A property may
+// appear several times and Props.Get returns the first, so filtering by
+// ATTENDEE used to see the organiser's first guest and nobody else.
+func TestReportPropFilterTestsEveryInstance(t *testing.T) {
+	srv, _ := newTestServer(t)
+	coll := srv.URL + "/caldav/alice/def-calendar/"
+	seedFilterFixtures(t, coll)
+
+	attendee := func(text string) string {
+		return `<C:prop-filter name="ATTENDEE"><C:text-match>` + text + `</C:text-match></C:prop-filter>`
+	}
+
+	if hrefs := queryEventFilter(t, coll, attendee("ana@example.org")); !strings.Contains(hrefs, "dentista.ics") {
+		t.Errorf("the first attendee is not found: %q", hrefs)
+	}
+	// The second ATTENDEE line is the one that used to be invisible.
+	if hrefs := queryEventFilter(t, coll, attendee("bruno@example.org")); !strings.Contains(hrefs, "dentista.ics") {
+		t.Errorf("the second attendee is not found, so only the first instance is being tested: %q", hrefs)
+	}
+	if hrefs := queryEventFilter(t, coll, attendee("carla@example.org")); hrefs != "" {
+		t.Errorf("somebody who is not invited matched: %q", hrefs)
+	}
+}
