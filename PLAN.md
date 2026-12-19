@@ -106,8 +106,9 @@ y dos funciones anunciadas pero sin implementar. Todo entró en `v0.4.0`
   compartida.
 - **Distribución**: la imagen de runtime pasa a `gcr.io/distroless/static`
   (sin shell, sin gestor de paquetes, zonas horarias embebidas en el binario)
-  y las releases publican SBOM y provenance. Toolchain en Go 1.27.4, que es lo
-  mínimo que no arrastra los avisos de `net/http` corregidos en 1.27.2/1.27.4.
+  y las releases publican SBOM y provenance. Toolchain en Go 1.27.5, que es lo
+  mínimo que no arrastra los avisos de `net/http` corregidos en 1.27.2/1.27.4
+  ni los de `encoding/json` y `net/http2` corregidos en 1.27.5.
 
 ## Pendiente (issues)
 
