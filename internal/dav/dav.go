@@ -294,6 +294,11 @@ func (h *Handler) setDavHeaders(w http.ResponseWriter) {
 type davError struct {
 	code int
 	msg  string
+	// condition is the local name of a failed precondition, and conditionNS
+	// the namespace it lives in. When set, the answer carries a DAV:error
+	// body naming it (RFC 4918 section 16) instead of a plain text message.
+	condition   string
+	conditionNS string
 }
 
 func (e *davError) Error() string { return e.msg }
@@ -312,6 +317,13 @@ var (
 
 func writeError(w http.ResponseWriter, err error) {
 	if de, ok := err.(*davError); ok {
+		if de.condition != "" {
+			w.Header().Set("Content-Type", `application/xml; charset="utf-8"`)
+			w.WriteHeader(de.code)
+			_, _ = w.Write([]byte(xml.Header + `<D:error xmlns:D="DAV:" xmlns:E="` + de.conditionNS + `">` +
+				element("E:"+de.condition, "") + `</D:error>`))
+			return
+		}
 		http.Error(w, de.msg, de.code)
 		return
 	}
