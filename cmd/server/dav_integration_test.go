@@ -1485,6 +1485,54 @@ func queryEventFilter(t *testing.T, coll, inner string) string {
 	return strings.Join(hrefsOf(parseMultiStatus(t, out)), " ")
 }
 
+// TestReportTextMatchHonoursNegateCondition covers issue #67. RFC 4791 9.7.5
+// says negate-condition="yes" matches when the text is NOT there, and
+// matchTextMatch has always honoured the flag. The flag just never arrived:
+// go-webdav dropped it while decoding, so the branch was dead and a negated
+// search was answered as if it had not been negated, returning the opposite
+// set. Fixed upstream in emersion/go-webdav 1a94c13, which this pins.
+func TestReportTextMatchHonoursNegateCondition(t *testing.T) {
+	srv, _ := newTestServer(t)
+	coll := srv.URL + "/caldav/alice/def-calendar/"
+	seedFilterFixtures(t, coll)
+
+	negated := func(prop, text string) string {
+		return `<C:prop-filter name="` + prop + `"><C:text-match negate-condition="yes">` +
+			text + `</C:text-match></C:prop-filter>`
+	}
+	plain := func(prop, text string) string {
+		return `<C:prop-filter name="` + prop + `"><C:text-match>` + text + `</C:text-match></C:prop-filter>`
+	}
+
+	// The two fixtures split on this word, so each query names exactly one of
+	// them and a dropped flag shows up as the wrong one rather than as silence.
+	if hrefs := queryEventFilter(t, coll, plain("SUMMARY", "offsite")); !strings.Contains(hrefs, "offsite.ics") ||
+		strings.Contains(hrefs, "dentista.ics") {
+		t.Fatalf(`SUMMARY contains "offsite" = %q, want only offsite.ics`, hrefs)
+	}
+	hrefs := queryEventFilter(t, coll, negated("SUMMARY", "offsite"))
+	if strings.Contains(hrefs, "offsite.ics") {
+		t.Errorf("negate-condition still matched the event it names: %q", hrefs)
+	}
+	if !strings.Contains(hrefs, "dentista.ics") {
+		t.Errorf("negate-condition did not match the other event: %q", hrefs)
+	}
+
+	// Negation folds case the same way the plain form does: the flag changes
+	// the answer, not the collation.
+	if hrefs := queryEventFilter(t, coll, negated("SUMMARY", "OFFSITE")); strings.Contains(hrefs, "offsite.ics") {
+		t.Errorf("negated match stopped folding case: %q", hrefs)
+	}
+
+	// A word in neither event negates to both, which is the case that would
+	// pass even with the flag dropped, so it is here to pin the whole set
+	// rather than to catch the bug.
+	if hrefs := queryEventFilter(t, coll, negated("SUMMARY", "root canal")); !strings.Contains(hrefs, "offsite.ics") ||
+		!strings.Contains(hrefs, "dentista.ics") {
+		t.Errorf("negating a word in neither event did not match both: %q", hrefs)
+	}
+}
+
 // TestReportTextMatchFoldsAsciiCase covers issue #65. RFC 4791 9.7.5 gives
 // collation a default of i;ascii-casemap, so text-match folds ASCII case. It
 // used to compare bytes, which made every search in a client case-sensitive:
