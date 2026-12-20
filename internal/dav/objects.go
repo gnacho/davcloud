@@ -244,8 +244,11 @@ func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if res.item == "" {
-		// GET on a collection or home set is delegated to the library (it
-		// answers with a small informational page, like Radicale's).
+		// GET on a collection or home set is delegated to the library, which
+		// answers 404 with "caldav: bad object path", even though PROPFIND on
+		// the same path answers 207. Radicale serves a short page here
+		// instead; we have not, because only a browser ever asks, as CalDAV
+		// and CardDAV clients discover collections with PROPFIND.
 		h.Legacy.ServeHTTP(w, r)
 		return nil
 	}
