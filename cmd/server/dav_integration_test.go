@@ -550,8 +550,8 @@ func TestPutRejectsMultipleUIDs(t *testing.T) {
 		body string
 		want string
 	}{
-		{"two different UIDs", "/caldav/alice/def-calendar/e2.ics", twoUIDsICS, "different UIDs"},
-		{"a component without UID", "/caldav/alice/def-calendar/e1.ics", noUIDICS, "without UID"},
+		{"two different UIDs", "/caldav/alice/def-calendar/e2.ics", twoUIDsICS, "valid-calendar-data"},
+		{"a component without UID", "/caldav/alice/def-calendar/e1.ics", noUIDICS, "valid-calendar-data"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, _ := newTestServer(t)
@@ -563,7 +563,7 @@ func TestPutRejectsMultipleUIDs(t *testing.T) {
 				t.Errorf("PUT = %d, want 400: %s", resp.StatusCode, body)
 			}
 			if !strings.Contains(body, tc.want) {
-				t.Errorf("refusal does not mention %q: %s", tc.want, body)
+				t.Errorf("refusal does not name the %s precondition: %s", tc.want, body)
 			}
 			resp, _ = do(t, "GET", url, "", nil)
 			if resp.StatusCode != http.StatusNotFound {
@@ -607,8 +607,8 @@ func TestPutRejectsMultipleVCards(t *testing.T) {
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("PUT of two vCards = %d, want 400: %s", resp.StatusCode, body)
 	}
-	if !strings.Contains(body, "more than one vCard") {
-		t.Errorf("refusal does not mention the second card: %s", body)
+	if !strings.Contains(body, "valid-address-data") {
+		t.Errorf("refusal does not name the valid-address-data precondition: %s", body)
 	}
 	resp, _ = do(t, "GET", url, "", nil)
 	if resp.StatusCode != http.StatusNotFound {

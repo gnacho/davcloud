@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"time"
 
@@ -104,6 +105,24 @@ func (h *Handler) validateItem(raw []byte) (uid string, err error) {
 	return uid, nil
 }
 
+// invalidDataError answers a PUT whose body is not a usable object with the
+// CalDAV/CardDAV precondition for it (RFC 4791 section 5.3.2.1, RFC 6352
+// section 6.3.2.1), so a client can tell the data was rejected rather than the
+// request. The status stays 400 rather than the 403 of RFC 4791 section 1.3,
+// which clients tend to read as a credentials problem.
+func (h *Handler) invalidDataError(r *http.Request, err error) error {
+	// The body can only name condition codes, so the reason why the object was
+	// refused is kept in the server log instead.
+	log.Printf("dav: refusing PUT of %s: %v", r.URL.Path, err)
+	de := &davError{code: http.StatusBadRequest, msg: err.Error()}
+	if h.Kind == KindAddressBook {
+		de.condition, de.conditionNS = "valid-address-data", nsCardDAV
+	} else {
+		de.condition, de.conditionNS = "valid-calendar-data", nsCalDAV
+	}
+	return de
+}
+
 // uidConflict answers a PUT that would store a UID twice in a collection, or
 // change the UID of an existing object: 409 with the CalDAV/CardDAV
 // no-uid-conflict precondition naming the object that holds the UID, as
@@ -174,7 +193,7 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) error {
 	}
 	uid, err := h.validateItem(raw)
 	if err != nil {
-		return &davError{code: http.StatusBadRequest, msg: err.Error()}
+		return h.invalidDataError(r, err)
 	}
 
 	// The precondition check, the UID check and the write are one step: two
