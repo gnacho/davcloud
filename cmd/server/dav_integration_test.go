@@ -1490,7 +1490,8 @@ func queryEventFilter(t *testing.T, coll, inner string) string {
 // matchTextMatch has always honoured the flag. The flag just never arrived:
 // go-webdav dropped it while decoding, so the branch was dead and a negated
 // search was answered as if it had not been negated, returning the opposite
-// set. Fixed upstream in emersion/go-webdav 1a94c13, which this pins.
+// set. Fixed upstream in emersion/go-webdav 1a94c13, released in v0.8.2,
+// which is what we now depend on.
 func TestReportTextMatchHonoursNegateCondition(t *testing.T) {
 	srv, _ := newTestServer(t)
 	coll := srv.URL + "/caldav/alice/def-calendar/"
