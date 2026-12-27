@@ -1,5 +1,5 @@
 # ── Frontend build ──────────────────────────────────────────────────────────
-FROM node:22-alpine AS ui
+FROM --platform=$BUILDPLATFORM node:22-alpine AS ui
 WORKDIR /src
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-fund --no-audit
@@ -7,17 +7,20 @@ COPY web/ ./
 RUN npm run build
 
 # ── Backend build ───────────────────────────────────────────────────────────
-FROM golang:1.27.5-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 # Version metadata as build args, so the binary inside the image reports the
 # tag it was built from instead of "dev".
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG DATE=unknown
+# Set by buildx per target; the build stage itself runs on the build platform.
+ARG TARGETARCH
+
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH:?GOARCH would be empty: buildx did not pass TARGETARCH}" go build -trimpath \
       -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
       -o /out/davcloud ./cmd/server
 
