@@ -413,6 +413,10 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) error {
 			return &davError{code: http.StatusNotFound, msg: "dav: object not found"}
 		}
 	} else {
+		// The lock keeps a PUT in flight from landing in a collection that is
+		// being removed.
+		unlock := h.Store.LockCollection(res.user, res.coll)
+		defer unlock()
 		if err := h.Store.DeleteCollection(res.user, res.coll); err != nil {
 			return &davError{code: http.StatusNotFound, msg: "dav: collection not found"}
 		}
@@ -461,6 +465,10 @@ func (h *Handler) handleMkcol(w http.ResponseWriter, r *http.Request) error {
 		kind = KindAddressBook
 	} else if body.Set.Prop.Resourcetype.Calendar != nil {
 		kind = KindCalendar
+	}
+	if kind != h.Kind {
+		// It would be created and then listed nowhere under this home set.
+		return &davError{code: http.StatusForbidden, msg: "dav: calendars are created under the CalDAV home set and address books under the CardDAV one"}
 	}
 
 	name := body.Set.Prop.DisplayName
