@@ -365,7 +365,7 @@ type timeRange struct {
 // the VCALENDAR one.
 func queryRanges(f *webdavcaldav.CompFilter) []timeRange {
 	var out []timeRange
-	if !f.Start.IsZero() {
+	if !f.Start.IsZero() || !f.End.IsZero() {
 		out = append(out, timeRange{f.Start, f.End})
 	}
 	for i := range f.Comps {
@@ -402,14 +402,17 @@ func overInstanceBudget(comp *ical.Component, ranges []timeRange, limit int) boo
 			continue
 		}
 		var dtstart time.Time
-		if p := child.Props.Get("DTSTART"); p != nil {
-			if t, err := parseICalTime(p.Value); err == nil {
-				dtstart = t
+		// A task may repeat on its due date, without DTSTART.
+		for _, name := range []string{"DTSTART", "DUE"} {
+			if p := child.Props.Get(name); p != nil && dtstart.IsZero() {
+				if t, err := parseICalTime(p.Value); err == nil {
+					dtstart = t
+				}
 			}
 		}
 		for _, r := range ranges {
 			from := r.start
-			if !dtstart.IsZero() && dtstart.Before(from) {
+			if !dtstart.IsZero() && (from.IsZero() || dtstart.Before(from)) {
 				from = dtstart
 			}
 			end := r.end
