@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestEnsureUserCreatesDefaultsAndIsIdempotent(t *testing.T) {
@@ -344,6 +346,7 @@ func TestObjectUID(t *testing.T) {
 		"BEGIN:VCALENDAR\r\nUID:cal-level\r\nBEGIN:VTIMEZONE\r\nTZID:x\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nBEGIN:VALARM\r\nUID:alarm\r\nEND:VALARM\r\nUID:the-\r\n event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n": "the-event",
 		"BEGIN:VCARD\r\nVERSION:3.0\r\nUID;VALUE=text:card-1\r\nFN:x\r\nEND:VCARD\r\n": "card-1",
 		"BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:lf-only\nEND:VTODO\nEND:VCALENDAR\n":        "lf-only",
+		"BEGIN:VCARD\r\nUID;X-A=\"b:c\":quoted\r\nEND:VCARD\r\n":                       "quoted",
 		"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n":                                         "",
 	}
 	for raw, want := range cases {
@@ -366,5 +369,32 @@ func TestCreateCollectionIsAtomic(t *testing.T) {
 	got, _ := s.GetCollection("alice", "nuevo")
 	if got.DisplayName != "uno" {
 		t.Errorf("the second create overwrote the props: %q", got.DisplayName)
+	}
+}
+
+// TestLockTwoCollectionsNeverBlocks: with 64 stripes, some of these 200 pairs
+// share one, and others come in the opposite order.
+func TestLockTwoCollectionsNeverBlocks(t *testing.T) {
+	s := New(t.TempDir())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for i := range 200 {
+			a, b := fmt.Sprintf("c%d", i), fmt.Sprintf("c%d", i+1)
+			for _, pair := range [][2]string{{a, b}, {b, a}, {a, a}} {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					s.LockTwoCollections("alice", pair[0], pair[1])()
+				}()
+			}
+		}
+		wg.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("deadlock")
 	}
 }

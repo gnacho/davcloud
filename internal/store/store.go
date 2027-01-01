@@ -138,13 +138,36 @@ type Store struct {
 // only serialises requests inside this process: like Radicale, the data
 // directory must be served by one server at a time.
 func (s *Store) LockCollection(user, coll string) func() {
+	m := &s.locks[s.stripe(user, coll)]
+	m.Lock()
+	return m.Unlock
+}
+
+// LockTwoCollections is LockCollection for a pair, which may be the same one.
+// The stripes are taken in order, and once when both collections share it:
+// two calls to LockCollection would block forever in that case.
+func (s *Store) LockTwoCollections(user, a, b string) func() {
+	i, j := s.stripe(user, a), s.stripe(user, b)
+	if i > j {
+		i, j = j, i
+	}
+	s.locks[i].Lock()
+	if i == j {
+		return s.locks[i].Unlock
+	}
+	s.locks[j].Lock()
+	return func() {
+		s.locks[j].Unlock()
+		s.locks[i].Unlock()
+	}
+}
+
+func (s *Store) stripe(user, coll string) uint32 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(user))
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(coll))
-	m := &s.locks[h.Sum32()%uint32(len(s.locks))]
-	m.Lock()
-	return m.Unlock
+	return h.Sum32() % uint32(len(s.locks))
 }
 
 // New creates a Store, ensuring the root exists.
@@ -517,6 +540,25 @@ func (s *Store) DeleteItem(user, coll, name string) error {
 	return os.Remove(filepath.Join(dir, name))
 }
 
+// MoveItem moves an item to another collection of the user, or renames it. An
+// item already at the destination is replaced. Callers hold both locks.
+func (s *Store) MoveItem(user, coll, name, toColl, toName string) error {
+	for _, n := range []string{name, toName} {
+		if _, err := cleanName(n); err != nil {
+			return err
+		}
+	}
+	from, err := s.collDir(user, coll)
+	if err != nil {
+		return err
+	}
+	to, err := s.collDir(user, toColl)
+	if err != nil {
+		return err
+	}
+	return os.Rename(filepath.Join(from, name), filepath.Join(to, toName))
+}
+
 // ItemModTime returns the modification time of an item.
 func (s *Store) ItemModTime(user, coll, name string) (time.Time, error) {
 	if _, err := cleanName(name); err != nil {
@@ -679,7 +721,7 @@ func ObjectUID(raw []byte) string {
 	depth, want := 0, 1 // vCard: UID at the top level
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimRight(line, "\r")
-		name, value, ok := strings.Cut(line, ":")
+		name, value, ok := cutProperty(line)
 		if !ok {
 			continue
 		}
@@ -705,9 +747,26 @@ func ObjectUID(raw []byte) string {
 	return ""
 }
 
+// cutProperty splits a content line at the colon that ends the parameters. A
+// quoted parameter value may hold colons of its own.
+func cutProperty(line string) (name, value string, ok bool) {
+	quoted := false
+	for i := 0; i < len(line); i++ {
+		switch {
+		case line[i] == '"':
+			quoted = !quoted
+		case line[i] == ':' && !quoted:
+			return line[:i], line[i+1:], true
+		}
+	}
+	return "", "", false
+}
+
 // FindUID returns the name of the item of a collection whose UID is uid, or ""
 // if there is none. It reads every item: callers hold the collection lock and
 // use it only when a new item is created (Radicale's has_uid does the same).
+// Items that cannot be read are skipped: one of them must not block every new
+// object.
 func (s *Store) FindUID(user, coll, uid string) (string, error) {
 	names, err := s.ListItems(user, coll)
 	if err != nil {
