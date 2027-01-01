@@ -2,7 +2,8 @@ name: release
 
 # Tagging is what publishes: a v* tag on main produces a GitHub release with
 # the static binaries for linux/amd64 and linux/arm64 (CGO disabled, version
-# stamped) and a multi-arch image at ghcr.io/<owner>/davcloud.
+# stamped) and a multi-arch image at ghcr.io/<owner>/davcloud. The notes are
+# docs/releases/<tag>.md, which has to be in the tagged commit.
 on:
   push:
     tags: ["v*"]
@@ -20,6 +21,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Check that the release has notes
+        run: test -s "docs/releases/${GITHUB_REF_NAME}.md"
       - name: Build the static binaries
         run: |
           set -euo pipefail
@@ -41,8 +44,8 @@ jobs:
           set -euo pipefail
           gh release create "${GITHUB_REF_NAME}" \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "${GITHUB_REF_NAME}" \
-            --generate-notes \
+            --title "davcloud ${GITHUB_REF_NAME#v}" \
+            --notes-file "docs/releases/${GITHUB_REF_NAME}.md" \
             dist/davcloud-linux-amd64 \
             dist/davcloud-linux-amd64.sha256 \
             dist/davcloud-linux-arm64 \

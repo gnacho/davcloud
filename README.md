@@ -108,7 +108,7 @@ To build it you need Go 1.27.5+ (plus `npm` for the web UI). No database, no
 runtime dependencies. A released binary or the container image is
 self-contained.
 
-**Download a release** (tags move in steps of `0.2`: `v0.2.0`, `v0.4.0`, ...):
+**Download a release**:
 
 ```bash
 curl -LO https://github.com/gnacho/davcloud/releases/latest/download/davcloud-linux-amd64
