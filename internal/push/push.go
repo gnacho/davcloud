@@ -595,7 +595,7 @@ func (s *Service) send(r Registration, topic string, body []byte) (status int, r
 	if err != nil {
 		return 0, 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
 		retryAfter = time.Duration(min(n, int(maxRetryAfter.Seconds()))) * time.Second
