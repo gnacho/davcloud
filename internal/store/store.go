@@ -132,6 +132,8 @@ type Store struct {
 	// replaced the first. Striped by collection, so the set stays fixed in
 	// size whatever the number of users.
 	locks [64]sync.Mutex
+
+	items itemCache
 }
 
 // LockCollection takes the lock of a collection and returns its unlock. It
@@ -405,6 +407,7 @@ func (s *Store) DeleteCollection(user, id string) error {
 	if err != nil {
 		return err
 	}
+	defer s.items.drop(filepath.Join(dir, id))
 	return os.RemoveAll(filepath.Join(dir, id))
 }
 
@@ -482,6 +485,7 @@ func (s *Store) ListItems(user, coll string) ([]string, error) {
 		}
 		out = append(out, e.Name())
 	}
+	s.items.keep(dir, out)
 	return out, nil
 }
 
@@ -500,14 +504,18 @@ func (s *Store) ReadItem(user, coll, name string) ([]byte, error) {
 // ItemETag returns the ETag of an existing item, or os.ErrNotExist if the item
 // does not exist. It is the basis for honouring If-Match / If-None-Match.
 func (s *Store) ItemETag(user, coll, name string) (string, error) {
-	data, err := s.ReadItem(user, coll, name)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", os.ErrNotExist
-		}
+	if _, err := cleanName(name); err != nil {
 		return "", err
 	}
-	return ETag(data), nil
+	dir, err := s.collDir(user, coll)
+	if err != nil {
+		return "", err
+	}
+	etag, _, err := s.itemInfo(dir, name)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", os.ErrNotExist
+	}
+	return etag, err
 }
 
 // WriteItem writes an item atomically and returns its new ETag (sha256).
@@ -763,21 +771,25 @@ func cutProperty(line string) (name, value string, ok bool) {
 }
 
 // FindUID returns the name of the item of a collection whose UID is uid, or ""
-// if there is none. It reads every item: callers hold the collection lock and
+// if there is none. It checks every item: callers hold the collection lock and
 // use it only when a new item is created (Radicale's has_uid does the same).
 // Items that cannot be read are skipped: one of them must not block every new
 // object.
 func (s *Store) FindUID(user, coll, uid string) (string, error) {
+	dir, err := s.collDir(user, coll)
+	if err != nil {
+		return "", err
+	}
 	names, err := s.ListItems(user, coll)
 	if err != nil {
 		return "", err
 	}
 	for _, n := range names {
-		raw, err := s.ReadItem(user, coll, n)
+		_, got, err := s.itemInfo(dir, n)
 		if err != nil {
 			continue
 		}
-		if ObjectUID(raw) == uid {
+		if got == uid {
 			return n, nil
 		}
 	}

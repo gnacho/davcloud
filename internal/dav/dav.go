@@ -232,22 +232,13 @@ func (h *Handler) collections(user string) ([]store.Collection, error) {
 // out of the listing, sync-collection would report it as deleted and every
 // client would drop its copy.
 func (h *Handler) collectionState(user, coll string) (map[string]string, string, error) {
-	names, err := h.Store.ListItems(user, coll)
+	names, state, err := h.Store.ItemETags(user, coll)
 	if err != nil {
 		return nil, "", fmt.Errorf("cannot list %s/%s: %w", user, coll, err)
 	}
-	state := make(map[string]string, len(names))
 	var sb strings.Builder
-	for _, n := range names { // ListItems is sorted by name
-		etag, err := h.Store.ItemETag(user, coll, n)
-		if errors.Is(err, os.ErrNotExist) {
-			continue // deleted since the listing
-		}
-		if err != nil {
-			return nil, "", fmt.Errorf("cannot read %s/%s/%s: %w", user, coll, n, err)
-		}
-		state[n] = etag
-		fmt.Fprintf(&sb, "%s:%s\n", n, etag)
+	for _, n := range names { // sorted
+		sb.WriteString(n + ":" + state[n] + "\n")
 	}
 	return state, store.ETag([]byte(sb.String())), nil
 }
