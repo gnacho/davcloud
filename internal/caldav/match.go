@@ -49,8 +49,7 @@ func match(filter webdavcaldav.CompFilter, comp *ical.Component) (bool, error) {
 		return false, nil
 	}
 
-	var zeroDate time.Time
-	if filter.Start != zeroDate {
+	if !filter.Start.IsZero() || !filter.End.IsZero() {
 		match, err := matchCompTimeRange(filter.Start, filter.End, comp)
 		if err != nil {
 			return false, err
@@ -144,8 +143,7 @@ func matchPropInstance(filter webdavcaldav.PropFilter, field *ical.Prop) (bool, 
 		}
 	}
 
-	var zeroDate time.Time
-	if filter.Start != zeroDate {
+	if !filter.Start.IsZero() || !filter.End.IsZero() {
 		return matchPropTimeRange(filter.Start, filter.End, field)
 	}
 	if filter.TextMatch != nil {
@@ -155,34 +153,78 @@ func matchPropInstance(filter webdavcaldav.PropFilter, field *ical.Prop) (bool, 
 	return true, nil
 }
 
+// matchCompTimeRange reports whether the component overlaps the time range, as
+// RFC 4791 section 9.9 defines it for each type of component. A zero start or
+// end leaves that side open.
 func matchCompTimeRange(start, end time.Time, comp *ical.Component) (bool, error) {
-	// See https://datatracker.ietf.org/doc/html/rfc4791#section-9.9
+	switch comp.Name {
+	case ical.CompEvent, ical.CompToDo, ical.CompJournal:
+	case ical.CompAlarm:
+		// Its triggers hang from the parent component, which is not at hand
+		// here. A client discards an object it did not need, but it cannot
+		// know about one that was left out.
+		return true, nil
+	default:
+		return false, nil
+	}
 
-	// evaluate recurring components
-	rset, err := recurrenceSet(comp, start.Location())
+	loc := time.UTC
+	rset, err := recurrenceSet(comp, loc)
 	if err != nil {
 		return false, err
 	}
 	if rset != nil {
-		return matchRecurringTimeRange(start, end, rset, comp, start.Location()), nil
+		return matchRecurringTimeRange(start, end, rset, comp, loc), nil
+	}
+	if comp.Name == ical.CompToDo {
+		return matchToDoTimeRange(start, end, comp, loc)
 	}
 
-	// TODO handle more than just events
-	if comp.Name != ical.CompEvent {
-		return false, nil
-	}
-	event := ical.Event{Component: comp}
-
-	eventStart, err := event.DateTimeStart(start.Location())
+	first, last, err := instanceBounds(comp, loc)
 	if err != nil {
 		return false, err
 	}
-	eventEnd, err := event.DateTimeEnd(end.Location())
-	if err != nil {
-		return false, err
+	if first.IsZero() {
+		return false, nil // a journal without DTSTART never overlaps
 	}
+	return instanceOverlaps(start, end, first, last), nil
+}
 
-	return instanceOverlaps(start, end, eventStart, eventEnd), nil
+// matchToDoTimeRange is the VTODO table of RFC 4791 section 9.9. A task may
+// have no dates at all, and then it overlaps any range.
+func matchToDoTimeRange(start, end time.Time, comp *ical.Component, loc *time.Location) (bool, error) {
+	times := map[string]time.Time{}
+	for _, name := range []string{ical.PropDateTimeStart, ical.PropDue, ical.PropCompleted, ical.PropCreated} {
+		t, err := comp.Props.DateTime(name, loc)
+		if err != nil {
+			return false, err
+		}
+		times[name] = t
+	}
+	dtstart, due := times[ical.PropDateTimeStart], times[ical.PropDue]
+	completed, created := times[ical.PropCompleted], times[ical.PropCreated]
+	// until and from answer "the range ends at or after t" and "the range
+	// starts at or before t", with an open side always true.
+	until := func(t time.Time) bool { return end.IsZero() || !end.Before(t) }
+	from := func(t time.Time) bool { return !start.After(t) }
+
+	switch {
+	case !dtstart.IsZero():
+		_, last, err := instanceBounds(comp, loc)
+		if err != nil {
+			return false, err
+		}
+		return instanceOverlaps(start, end, dtstart, last), nil
+	case !due.IsZero():
+		return start.Before(due) && until(due), nil
+	case !completed.IsZero() && !created.IsZero():
+		return (from(created) || from(completed)) && (until(created) || until(completed)), nil
+	case !completed.IsZero():
+		return from(completed) && until(completed), nil
+	case !created.IsZero():
+		return end.IsZero() || end.After(created), nil
+	}
+	return true, nil
 }
 
 // matchRecurringTimeRange reports whether any instance of the recurrence set
@@ -209,6 +251,14 @@ func matchRecurringTimeRange(start, end time.Time, rset *rrule.Set, comp *ical.C
 	return false
 }
 
+// RecurrenceSet returns the instances of a component (nil if it does not recur)
+// and the length of each. It is what calendar-query matches against, exported
+// so the free-busy report counts the same instances.
+func RecurrenceSet(comp *ical.Component, loc *time.Location) (*rrule.Set, time.Duration, error) {
+	rset, err := recurrenceSet(comp, loc)
+	return rset, instanceDuration(comp, loc), err
+}
+
 // recurrenceSet is go-ical's Component.RecurrenceSet with the two cases it does
 // not cover: RDATE and EXDATE hold a list of values (RFC 5545 3.8.5), which it
 // fails to parse, and RDATE may come without RRULE, which it ignores. It
@@ -229,9 +279,13 @@ func recurrenceSet(comp *ical.Component, loc *time.Location) (*rrule.Set, error)
 	if option == nil && len(rdates) == 0 && len(exdates) == 0 {
 		return nil, nil
 	}
-	start, err := comp.Props.DateTime(ical.PropDateTimeStart, loc)
+	// Tasks may repeat on their due date, without DTSTART.
+	start, _, err := instanceBounds(comp, loc)
 	if err != nil {
 		return nil, err
+	}
+	if start.IsZero() {
+		return nil, nil // nothing to repeat from; the library would use today
 	}
 
 	set := &rrule.Set{}
@@ -241,7 +295,7 @@ func recurrenceSet(comp *ical.Component, loc *time.Location) (*rrule.Set, error)
 			return nil, err
 		}
 		set.RRule(rule)
-	} else if !start.IsZero() {
+	} else {
 		// DTSTART is the first instance, and here no rule generates it.
 		rdates = append(rdates, start)
 	}
@@ -276,22 +330,48 @@ func dateList(comp *ical.Component, name string, loc *time.Location) ([]time.Tim
 	return out, nil
 }
 
+// instanceBounds returns the start and end of the component as written, that is,
+// of its first occurrence when it recurs. The end is DTEND or DUE, or comes from
+// DURATION; without any of them a whole-day event or journal lasts that day and
+// the rest have no length. A task may have a due date only, which then is its
+// start too. Both are zero when there are no dates.
+func instanceBounds(comp *ical.Component, loc *time.Location) (start, end time.Time, err error) {
+	if start, err = comp.Props.DateTime(ical.PropDateTimeStart, loc); err != nil {
+		return start, end, err
+	}
+	endProp := ical.PropDateTimeEnd
+	if comp.Name == ical.CompToDo {
+		endProp = ical.PropDue
+	}
+	if end, err = comp.Props.DateTime(endProp, loc); err != nil {
+		return start, end, err
+	}
+	if start.IsZero() {
+		start = end
+	}
+	if end.IsZero() {
+		end = start
+		if p := comp.Props.Get(ical.PropDuration); p != nil {
+			dur, err := p.Duration()
+			if err != nil {
+				return start, end, err
+			}
+			end = start.Add(dur)
+		} else if p := comp.Props.Get(ical.PropDateTimeStart); p != nil && p.ValueType() == ical.ValueDate && comp.Name != ical.CompToDo {
+			end = start.AddDate(0, 0, 1)
+		}
+	}
+	return start, end, nil
+}
+
 // instanceDuration returns the length of one occurrence of the component, or
 // zero when it carries no duration (a point-in-time event, or a broken one).
 func instanceDuration(comp *ical.Component, loc *time.Location) time.Duration {
-	event := ical.Event{Component: comp}
-	eventStart, err := event.DateTimeStart(loc)
-	if err != nil {
+	start, end, err := instanceBounds(comp, loc)
+	if err != nil || end.Before(start) {
 		return 0
 	}
-	eventEnd, err := event.DateTimeEnd(loc)
-	if err != nil {
-		return 0
-	}
-	if eventEnd.Before(eventStart) {
-		return 0
-	}
-	return eventEnd.Sub(eventStart)
+	return end.Sub(start)
 }
 
 // instanceOverlaps reports whether the instance [eventStart, eventEnd) overlaps
@@ -311,14 +391,11 @@ func instanceOverlaps(start, end, eventStart, eventEnd time.Time) bool {
 func matchPropTimeRange(start, end time.Time, field *ical.Prop) (bool, error) {
 	// See https://datatracker.ietf.org/doc/html/rfc4791#section-9.9
 
-	ptime, err := field.DateTime(start.Location())
+	ptime, err := field.DateTime(time.UTC)
 	if err != nil {
 		return false, err
 	}
-	if ptime.After(start) && (end.IsZero() || ptime.Before(end)) {
-		return true, nil
-	}
-	return false, nil
+	return !ptime.Before(start) && (end.IsZero() || ptime.Before(end)), nil
 }
 
 func matchParamFilter(filter webdavcaldav.ParamFilter, field *ical.Prop) bool {

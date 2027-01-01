@@ -64,7 +64,7 @@ func New(st *store.Store, prefix string) *Backend {
 // store works with. It is idempotent, so it can be applied to paths that have
 // already been normalised.
 func (b *Backend) local(p string) string {
-	if b.Prefix != "/" && strings.HasPrefix(p, b.Prefix) {
+	if b.Prefix != "/" && (p == b.Prefix || strings.HasPrefix(p, b.Prefix+"/")) {
 		p = strings.TrimPrefix(p, b.Prefix)
 	}
 	if !strings.HasPrefix(p, "/") {
@@ -199,6 +199,11 @@ func decodeICS(data []byte) (*ical.Calendar, error) {
 	return ical.NewDecoder(bytes.NewReader(data)).Decode()
 }
 
+// errUnreadable marks an object that exists but could not be read. It fails the
+// whole query, since a client that lists with calendar-query or
+// addressbook-query deletes its copy of whatever is missing from the answer.
+var errUnreadable = errors.New("caldav: cannot read object")
+
 func (b *Backend) loadObject(ctx context.Context, collPath, name string) (*webdavcaldav.CalendarObject, error) {
 	local := strings.TrimSuffix(b.local(collPath), "/")
 	segs := splitPath(local)
@@ -210,6 +215,9 @@ func (b *Backend) loadObject(ctx context.Context, collPath, name string) (*webda
 		return nil, err
 	}
 	data, err := b.st.ReadItem(user, segs[1], name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, webdav.NewHTTPError(http.StatusInternalServerError, fmt.Errorf("%w %s/%s: %v", errUnreadable, collPath, name, err))
+	}
 	if err != nil {
 		return nil, webdav.NewHTTPError(http.StatusNotFound, fmt.Errorf("caldav: object %s/%s not found", collPath, name))
 	}
@@ -256,6 +264,10 @@ func (b *Backend) loadObjects(ctx context.Context, collPath string) ([]webdavcal
 	var out []webdavcaldav.CalendarObject
 	for _, n := range names {
 		obj, err := b.loadObject(ctx, collPath, n)
+		if errors.Is(err, errUnreadable) {
+			log.Print(err)
+			return nil, err
+		}
 		if err != nil {
 			// A single broken item must not hide the rest of the calendar,
 			// but the skip is logged (silent drops are how data disappears).
@@ -353,7 +365,7 @@ type timeRange struct {
 // the VCALENDAR one.
 func queryRanges(f *webdavcaldav.CompFilter) []timeRange {
 	var out []timeRange
-	if !f.Start.IsZero() {
+	if !f.Start.IsZero() || !f.End.IsZero() {
 		out = append(out, timeRange{f.Start, f.End})
 	}
 	for i := range f.Comps {
@@ -390,14 +402,17 @@ func overInstanceBudget(comp *ical.Component, ranges []timeRange, limit int) boo
 			continue
 		}
 		var dtstart time.Time
-		if p := child.Props.Get("DTSTART"); p != nil {
-			if t, err := parseICalTime(p.Value); err == nil {
-				dtstart = t
+		// A task may repeat on its due date, without DTSTART.
+		for _, name := range []string{"DTSTART", "DUE"} {
+			if p := child.Props.Get(name); p != nil && dtstart.IsZero() {
+				if t, err := parseICalTime(p.Value); err == nil {
+					dtstart = t
+				}
 			}
 		}
 		for _, r := range ranges {
 			from := r.start
-			if !dtstart.IsZero() && dtstart.Before(from) {
+			if !dtstart.IsZero() && (from.IsZero() || dtstart.Before(from)) {
 				from = dtstart
 			}
 			end := r.end
