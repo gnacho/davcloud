@@ -8,6 +8,11 @@ import { Btn, Field, Spinner } from "./components/ui";
 
 const PALETTE = ["#7986cb", "#33b679", "#8e24aa", "#e67c73", "#f6c026", "#f5511d", "#039be5", "#616161"];
 
+// tsdav types displayName as string or parsed XML, and leaves it empty when the
+// server sends none.
+const calendarName = (c: DAVCalendar) =>
+  typeof c.displayName === "string" && c.displayName ? c.displayName : c.url;
+
 type Tab = "calendar" | "contacts";
 
 // Logo multicolor estilo Google
@@ -190,7 +195,7 @@ export default function App() {
                       }}
                       className="w-[18px] h-[18px] rounded-[4px] flex items-center justify-center transition hover:ring-2 hover:ring-black/10"
                       style={{ background: on ? color : "#fff", border: `2px solid ${on ? color : "#dadce0"}` }}
-                      aria-label={c.displayName ?? c.url}
+                      aria-label={calendarName(c)}
                     >
                       {on && <span className="text-white text-[11px] leading-none">✓</span>}
                     </button>
@@ -202,7 +207,7 @@ export default function App() {
                       }}
                       className="text-sm text-[#1f1f1f] truncate hover:bg-[#f0f4f9] rounded px-1 -mx-1"
                     >
-                      {c.displayName ?? c.url}
+                      {calendarName(c)}
                     </button>
                   </div>
                 );
