@@ -229,6 +229,9 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return &davError{code: http.StatusInternalServerError, msg: fmt.Sprintf("dav: cannot write the item: %v", err)}
 	}
+	if existing == nil || !bytes.Equal(existing, raw) {
+		h.notifyMembers(r, res.user, res.coll)
+	}
 	w.Header().Set("ETag", store.QuoteETag(etag))
 	if existing != nil {
 		// RFC 9110: 204 for a successful update, 201 only when the PUT created

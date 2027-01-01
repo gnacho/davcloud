@@ -62,6 +62,10 @@ func (h *Handler) handleMove(w http.ResponseWriter, r *http.Request) error {
 	if err := h.Store.MoveItem(src.user, src.coll, src.item, dst.coll, dst.item); err != nil {
 		return &davError{code: http.StatusInternalServerError, msg: fmt.Sprintf("dav: cannot move the item: %v", err)}
 	}
+	h.notifyMembers(r, src.user, src.coll)
+	if src.coll != dst.coll {
+		h.notifyMembers(r, dst.user, dst.coll)
+	}
 	if replaces {
 		w.WriteHeader(http.StatusNoContent)
 		return nil

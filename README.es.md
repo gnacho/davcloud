@@ -38,6 +38,9 @@ una imagen de contenedor, para quien la prefiera).
 - **Bootstrap automático por usuario**: el primer acceso crea "Personal
   Calendar" y "Personal Address Book" del usuario, como las colecciones
   predefinidas de Radicale.
+- **Avisos push** (opcional): con [WebDAV-Push](https://github.com/bitfireAT/webdav-push),
+  DAVx5 se entera de un cambio en segundos sin esperar a su próxima
+  sincronización.
 - Además, una web UI opcional integrada (React + FullCalendar) para uso
   standalone, servida por el mismo binario.
 
@@ -245,6 +248,30 @@ cada petición:
 ```
 
 Las peticiones sin él reciben 401 (salvo OPTIONS, que no toca datos).
+
+**Avisos push.** Desactivados por defecto. Para activarlos, arranca davcloud con
+la URL pública del servidor:
+
+```bash
+davcloud -push-url https://cloud.example.com ...   # o DAVCLOUD_PUSH_URL
+```
+
+En el proxy de OpenCloud no cambia nada. En el móvil, DAVx5 necesita un
+distribuidor de [UnifiedPush](https://unifiedpush.org/users/distributors/), como
+ntfy o Sunup. Lo que conviene saber antes de activarlos:
+
+- Sin los avisos, davcloud no hace peticiones hacia fuera. Con ellos envía una
+  al servicio push de cada cliente suscrito tras un cambio. El mensaje va
+  cifrado para el cliente y solo dice qué colección ha cambiado.
+- La dirección del servicio push la da el cliente, así que davcloud solo se
+  conecta por https a direcciones públicas y no sigue redirecciones. Si tu
+  propio servidor ntfy resuelve a una dirección privada, permítelo con
+  `-push-allow-hosts ntfy.example.com` (o `DAVCLOUD_PUSH_ALLOW_HOSTS`).
+- Los cambios se agrupan: el mensaje sale tras dos segundos sin cambios, o a los
+  quince si no paran de llegar.
+- La clave de firma y los registros están en `<volumen>/.davcloud-push/`, junto
+  a `collection-root`, donde Radicale no mira. Incluye la clave en
+  tus copias de seguridad: sin ella, los clientes tienen que volver a suscribirse.
 
 **Límites** (los valores por defecto están elegidos para coincidir con la
 configuración de Radicale):
