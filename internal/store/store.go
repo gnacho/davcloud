@@ -708,6 +708,8 @@ func ObjectUID(raw []byte) string {
 // FindUID returns the name of the item of a collection whose UID is uid, or ""
 // if there is none. It reads every item: callers hold the collection lock and
 // use it only when a new item is created (Radicale's has_uid does the same).
+// Items that cannot be read are skipped: one of them must not block every new
+// object.
 func (s *Store) FindUID(user, coll, uid string) (string, error) {
 	names, err := s.ListItems(user, coll)
 	if err != nil {
