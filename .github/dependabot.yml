@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      # The FullCalendar packages depend on each other at the same version, so
+      # bumping one alone does not install.
+      fullcalendar:
+        patterns: ["@fullcalendar/*"]
+      # react-dom asks for the exact react it was released with.
+      react:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
