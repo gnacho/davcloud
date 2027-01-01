@@ -27,7 +27,7 @@ as well, for those who prefer one).
 - **Shared DAV plumbing**: PROPFIND (Depth 0/1/infinity, `prop`/`allprop`/
   `propname`, 404 propstat for unknown properties), PROPPATCH with RFC 4918
   atomicity (rename, `calendar-color`, descriptions), conditional PUT/GET
-  (`If-Match`, `If-None-Match`, 304s), DELETE, MKCOL/MKCALENDAR, OPTIONS and
+  (`If-Match`, `If-None-Match`, 304s), DELETE, MOVE of objects, MKCOL/MKCALENDAR, OPTIONS and
   `/.well-known/caldav|carddav` discovery.
 - **Multi-user, proxy-agnostic auth**: every request carries the identity in a
   header injected by the proxy (default `X-Remote-User`, configurable); the

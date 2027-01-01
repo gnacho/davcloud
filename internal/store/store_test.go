@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestEnsureUserCreatesDefaultsAndIsIdempotent(t *testing.T) {
@@ -366,5 +368,32 @@ func TestCreateCollectionIsAtomic(t *testing.T) {
 	got, _ := s.GetCollection("alice", "nuevo")
 	if got.DisplayName != "uno" {
 		t.Errorf("the second create overwrote the props: %q", got.DisplayName)
+	}
+}
+
+// TestLockTwoCollectionsNeverBlocks: with 64 stripes, some of these 200 pairs
+// share one, and others come in the opposite order.
+func TestLockTwoCollectionsNeverBlocks(t *testing.T) {
+	s := New(t.TempDir())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for i := range 200 {
+			a, b := fmt.Sprintf("c%d", i), fmt.Sprintf("c%d", i+1)
+			for _, pair := range [][2]string{{a, b}, {b, a}, {a, a}} {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					s.LockTwoCollections("alice", pair[0], pair[1])()
+				}()
+			}
+		}
+		wg.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("deadlock")
 	}
 }

@@ -91,10 +91,16 @@ func (h *Handler) externalPrefix(r *http.Request) string {
 // internalPath strips both the mount prefix and X-Script-Name, so the handler
 // works whether or not the proxy forwards the prefix in the path.
 func (h *Handler) internalPath(r *http.Request) string {
-	p := r.URL.Path
+	return h.stripPrefix(r, r.URL.Path)
+}
+
+// stripPrefix is internalPath for any path a client may send. A prefix only
+// counts as whole segments: with "/caldav" already stripped by the proxy,
+// "/caldavid/" is the home set of a user.
+func (h *Handler) stripPrefix(r *http.Request, p string) string {
 	for _, pre := range []string{r.Header.Get("X-Script-Name"), h.Prefix} {
 		pre = "/" + strings.Trim(pre, "/")
-		if pre != "/" && strings.HasPrefix(p, pre) {
+		if pre != "/" && (p == pre || strings.HasPrefix(p, pre+"/")) {
 			p = strings.TrimPrefix(p, pre)
 			break
 		}
@@ -281,6 +287,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeError(w, err)
 		}
+	case "MOVE":
+		err := h.handleMove(w, r)
+		if err != nil {
+			writeError(w, err)
+		}
 	case "PUT":
 		err := h.handlePut(w, r)
 		if err != nil {
@@ -293,7 +304,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "OPTIONS":
 		h.setDavHeaders(w)
-		w.Header().Set("Allow", "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCOL, MKCALENDAR")
+		w.Header().Set("Allow", "OPTIONS, GET, HEAD, PUT, DELETE, MOVE, PROPFIND, PROPPATCH, REPORT, MKCOL, MKCALENDAR")
 		w.WriteHeader(http.StatusOK)
 	case "REPORT":
 		err := h.handleReport(w, r)

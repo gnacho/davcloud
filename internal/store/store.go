@@ -138,13 +138,36 @@ type Store struct {
 // only serialises requests inside this process: like Radicale, the data
 // directory must be served by one server at a time.
 func (s *Store) LockCollection(user, coll string) func() {
+	m := &s.locks[s.stripe(user, coll)]
+	m.Lock()
+	return m.Unlock
+}
+
+// LockTwoCollections is LockCollection for a pair, which may be the same one.
+// The stripes are taken in order, and once when both collections share it:
+// two calls to LockCollection would block forever in that case.
+func (s *Store) LockTwoCollections(user, a, b string) func() {
+	i, j := s.stripe(user, a), s.stripe(user, b)
+	if i > j {
+		i, j = j, i
+	}
+	s.locks[i].Lock()
+	if i == j {
+		return s.locks[i].Unlock
+	}
+	s.locks[j].Lock()
+	return func() {
+		s.locks[j].Unlock()
+		s.locks[i].Unlock()
+	}
+}
+
+func (s *Store) stripe(user, coll string) uint32 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(user))
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(coll))
-	m := &s.locks[h.Sum32()%uint32(len(s.locks))]
-	m.Lock()
-	return m.Unlock
+	return h.Sum32() % uint32(len(s.locks))
 }
 
 // New creates a Store, ensuring the root exists.
@@ -515,6 +538,25 @@ func (s *Store) DeleteItem(user, coll, name string) error {
 		return err
 	}
 	return os.Remove(filepath.Join(dir, name))
+}
+
+// MoveItem moves an item to another collection of the user, or renames it. An
+// item already at the destination is replaced. Callers hold both locks.
+func (s *Store) MoveItem(user, coll, name, toColl, toName string) error {
+	for _, n := range []string{name, toName} {
+		if _, err := cleanName(n); err != nil {
+			return err
+		}
+	}
+	from, err := s.collDir(user, coll)
+	if err != nil {
+		return err
+	}
+	to, err := s.collDir(user, toColl)
+	if err != nil {
+		return err
+	}
+	return os.Rename(filepath.Join(from, name), filepath.Join(to, toName))
 }
 
 // ItemModTime returns the modification time of an item.
