@@ -115,3 +115,24 @@ func TestCalendarQueryReturnsTheStoredObject(t *testing.T) {
 		t.Errorf("the answer carries the properties added for matching: %s", body)
 	}
 }
+
+// Outlook names zones its own way. The dates of such an event cannot be
+// compared with the range, and it used to be left out of every answer.
+func TestCalendarQueryReturnsEventsWithAnUnknownZone(t *testing.T) {
+	srv, _ := newTestServer(t)
+	coll := srv.URL + "/caldav/alice/def-calendar/"
+	event := strings.ReplaceAll(seriesWithOverride, "Europe/Madrid", "W. Europe Standard Time")
+	if resp, body := do(t, "PUT", coll+"win.ics", event, map[string]string{"Content-Type": "text/calendar"}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("PUT = %d: %s", resp.StatusCode, body)
+	}
+	query := strings.Replace(calendarQuery("20260101T000000Z", "20260201T000000Z"),
+		"<D:getetag/>", "<D:getetag/><C:calendar-data/>", 1)
+	resp, body := do(t, "REPORT", coll, query, map[string]string{"Content-Type": "application/xml", "Depth": "1"})
+	if resp.StatusCode != http.StatusMultiStatus || !strings.Contains(body, "win.ics") {
+		t.Errorf("REPORT = %d without the event: %s", resp.StatusCode, body)
+	}
+	// Matching gives up on the recurrence; the answer must not.
+	if !strings.Contains(body, "RRULE:FREQ=WEEKLY;COUNT=6") {
+		t.Errorf("the event came back without its rule: %s", body)
+	}
+}

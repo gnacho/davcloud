@@ -344,6 +344,7 @@ func TestObjectUID(t *testing.T) {
 		"BEGIN:VCALENDAR\r\nUID:cal-level\r\nBEGIN:VTIMEZONE\r\nTZID:x\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nBEGIN:VALARM\r\nUID:alarm\r\nEND:VALARM\r\nUID:the-\r\n event\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n": "the-event",
 		"BEGIN:VCARD\r\nVERSION:3.0\r\nUID;VALUE=text:card-1\r\nFN:x\r\nEND:VCARD\r\n": "card-1",
 		"BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:lf-only\nEND:VTODO\nEND:VCALENDAR\n":        "lf-only",
+		"BEGIN:VCARD\r\nUID;X-A=\"b:c\":quoted\r\nEND:VCARD\r\n":                       "quoted",
 		"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n":                                         "",
 	}
 	for raw, want := range cases {

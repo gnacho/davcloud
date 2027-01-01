@@ -1,8 +1,8 @@
 package caldav
 
 // This file is derived from go-webdav's caldav/match.go (MIT, Copyright (c)
-// 2020 Simon Ser), with one deliberate change: matchCompTimeRange for
-// recurring components.
+// 2020 Simon Ser), with one deliberate change: how a component is
+// matched against a time range.
 //
 // The upstream matcher answers a component time-range by looking only at
 // instance *starts*: rset.Between returns the start of each occurrence, never
@@ -16,8 +16,9 @@ package caldav
 //     dropped. A freshly created client account (which queries a window by
 //     start only) sees a calendar with no recurring series at all.
 //
-// matchRecurringTimeRange reimplements that branch to honour both cases, while
-// keeping the single-event semantics verbatim in instanceOverlaps.
+// matchRecurringTimeRange reimplements that branch to honour both cases.
+// recurrenceSet and instanceOverlaps replace two more upstream pieces, which
+// miss lists of dates and ranges that share an edge with the event.
 
 import (
 	"strings"
@@ -158,7 +159,7 @@ func matchCompTimeRange(start, end time.Time, comp *ical.Component) (bool, error
 	// See https://datatracker.ietf.org/doc/html/rfc4791#section-9.9
 
 	// evaluate recurring components
-	rset, err := comp.RecurrenceSet(start.Location())
+	rset, err := recurrenceSet(comp, start.Location())
 	if err != nil {
 		return false, err
 	}
@@ -192,7 +193,8 @@ func matchRecurringTimeRange(start, end time.Time, rset *rrule.Set, comp *ical.C
 	dur := instanceDuration(comp, loc)
 
 	if end.IsZero() {
-		return !rset.After(start.Add(-dur), false).IsZero()
+		// Without a length, an instance exactly at start counts.
+		return !rset.After(start.Add(-dur), dur == 0).IsZero()
 	}
 
 	// The library matched on instance starts only (rset.Between returns start
@@ -200,12 +202,78 @@ func matchRecurringTimeRange(start, end time.Time, rset *rrule.Set, comp *ical.C
 	// left so an instance that began before start but overlaps it is seen, and
 	// compare each instance's body rather than only its start.
 	for _, inst := range rset.Between(start.Add(-dur), end, true) {
-		instEnd := inst.Add(dur)
-		if !inst.After(end) && instEnd.After(start) {
+		if instanceOverlaps(start, end, inst, inst.Add(dur)) {
 			return true
 		}
 	}
 	return false
+}
+
+// recurrenceSet is go-ical's Component.RecurrenceSet with the two cases it does
+// not cover: RDATE and EXDATE hold a list of values (RFC 5545 3.8.5), which it
+// fails to parse, and RDATE may come without RRULE, which it ignores. It
+// returns nil for a component that does not recur.
+func recurrenceSet(comp *ical.Component, loc *time.Location) (*rrule.Set, error) {
+	option, err := comp.Props.RecurrenceRule()
+	if err != nil {
+		return nil, err
+	}
+	exdates, err := dateList(comp, ical.PropExceptionDates, loc)
+	if err != nil {
+		return nil, err
+	}
+	rdates, err := dateList(comp, ical.PropRecurrenceDates, loc)
+	if err != nil {
+		return nil, err
+	}
+	if option == nil && len(rdates) == 0 && len(exdates) == 0 {
+		return nil, nil
+	}
+	start, err := comp.Props.DateTime(ical.PropDateTimeStart, loc)
+	if err != nil {
+		return nil, err
+	}
+
+	set := &rrule.Set{}
+	if option != nil {
+		rule, err := rrule.NewRRule(*option)
+		if err != nil {
+			return nil, err
+		}
+		set.RRule(rule)
+	} else if !start.IsZero() {
+		// DTSTART is the first instance, and here no rule generates it.
+		rdates = append(rdates, start)
+	}
+	set.DTStart(start)
+	set.SetRDates(rdates)
+	set.SetExDates(exdates)
+	return set, nil
+}
+
+// dateList parses every value of every property called name. Of a PERIOD only
+// the start is used: its instance gets the length of the event.
+func dateList(comp *ical.Component, name string, loc *time.Location) ([]time.Time, error) {
+	var out []time.Time
+	for _, prop := range comp.Props.Values(name) {
+		period := prop.ValueType() == ical.ValuePeriod
+		for _, value := range strings.Split(prop.Value, ",") {
+			one := ical.Prop{Name: name, Params: prop.Params, Value: strings.TrimSpace(value)}
+			if period {
+				one.Value, _, _ = strings.Cut(one.Value, "/")
+				one.Params = ical.Params{}
+				if tzid := prop.Params.Get(ical.ParamTimezoneID); tzid != "" {
+					one.Params.Set(ical.ParamTimezoneID, tzid)
+				}
+			}
+			t, err := one.DateTime(loc)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }
 
 // instanceDuration returns the length of one occurrence of the component, or
@@ -226,24 +294,18 @@ func instanceDuration(comp *ical.Component, loc *time.Location) time.Duration {
 	return eventEnd.Sub(eventStart)
 }
 
-// instanceOverlaps reports whether a single instance [eventStart, eventEnd)
-// overlaps the requested [start, end) range, following go-webdav's semantics:
-// the instance matches when it starts inside, ends inside, or covers the range.
-// A zero end means an unbounded range.
+// instanceOverlaps reports whether the instance [eventStart, eventEnd) overlaps
+// the requested [start, end), as RFC 4791 9.9 defines it: touching edges do not
+// count, and an instance without length matches when it is inside the range. A
+// zero end means an unbounded range.
 func instanceOverlaps(start, end, eventStart, eventEnd time.Time) bool {
-	// Instance starts in time range
-	if eventStart.After(start) && (end.IsZero() || eventStart.Before(end)) {
-		return true
+	if !end.IsZero() && !eventStart.Before(end) {
+		return false
 	}
-	// Instance ends in time range
-	if eventEnd.After(start) && (end.IsZero() || eventEnd.Before(end)) {
-		return true
+	if !eventEnd.After(eventStart) {
+		return !eventStart.Before(start)
 	}
-	// Instance covers entire time range plus some
-	if eventStart.Before(start) && (!end.IsZero() && eventEnd.After(end)) {
-		return true
-	}
-	return false
+	return eventEnd.After(start)
 }
 
 func matchPropTimeRange(start, end time.Time, field *ical.Prop) (bool, error) {
