@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildVCard, parseVCard } from "./vcard";
+import { buildVCard, editVCard, parseVCard } from "./vcard";
 
 describe("buildVCard", () => {
   it("writes a vCard 3.0 with CRLF lines and the given UID", () => {
     const vcf = buildVCard({ uid: "u1", fn: "Ana", email: "a@x.es", tel: "600", note: "nota" });
-    const lines = vcf.split("\r\n");
+    const lines = vcf.trimEnd().split("\r\n");
     expect(lines[0]).toBe("BEGIN:VCARD");
     expect(lines[1]).toBe("VERSION:3.0");
     expect(lines).toContain("UID:u1");
@@ -57,5 +57,55 @@ describe("parseVCard", () => {
     expect(c.email).toBeUndefined();
     expect(c.tel).toBeUndefined();
     expect(c.note).toBeUndefined();
+  });
+});
+
+describe("editVCard", () => {
+  const long = "NOTE:" + "x".repeat(70) + "\r\n " + "y".repeat(40);
+  const stored = [
+    "BEGIN:VCARD",
+    "VERSION:3.0",
+    "UID:u",
+    "FN:Ana García",
+    "N:García;Ana;María;Dra.;",
+    "EMAIL;TYPE=WORK;TYPE=PREF:ana@work.example",
+    "EMAIL;TYPE=HOME:ana@home.example",
+    "item1.TEL:600",
+    "item1.X-ABLabel:Boat",
+    "TEL;TYPE=CELL:700",
+    "ORG:ACME;Sales",
+    "PHOTO;ENCODING=b;TYPE=JPEG:AAAA",
+    " BBBB",
+    long,
+    "END:VCARD",
+    "",
+  ].join("\r\n");
+  const edit = (change: object) => editVCard(stored, { ...parseVCard(stored, "", ""), ...change });
+
+  it("gives back the same bytes when nothing changes", () => {
+    expect(edit({})).toBe(stored);
+  });
+
+  it("only touches the line of the field", () => {
+    expect(edit({ email: "new@work.example" })).toBe(stored.replace("ana@work.example", "new@work.example"));
+    expect(edit({ tel: "601" })).toBe(stored.replace("item1.TEL:600", "item1.TEL:601"));
+  });
+
+  it("removes a cleared field with its label", () => {
+    expect(edit({ tel: "" })).toBe(stored.replace("item1.TEL:600\r\nitem1.X-ABLabel:Boat\r\n", ""));
+  });
+
+  it("updates N with the name, which some clients show", () => {
+    const out = edit({ fn: "Ana López Ruiz" });
+    expect(out).toContain("\r\nFN:Ana López Ruiz\r\n");
+    expect(out).toContain("\r\nN:López Ruiz;Ana;;;\r\n");
+    expect(out).toContain("ORG:ACME;Sales");
+  });
+
+  it("folds long lines at 75 bytes and reads them back", () => {
+    const note = "ñandú 🎉, ".repeat(30).trim();
+    const out = edit({ note });
+    for (const l of out.split("\r\n")) expect(new TextEncoder().encode(l).length).toBeLessThanOrEqual(75);
+    expect(parseVCard(out, "", "").note).toBe(note);
   });
 });

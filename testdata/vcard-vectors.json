@@ -1,0 +1,184 @@
+[
+  {
+    "name": "plain card",
+    "vcard": [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "UID:u",
+      "FN:Ana",
+      "EMAIL;TYPE=HOME:ana@example.com",
+      "TEL;TYPE=CELL:600000000",
+      "NOTE:Hi",
+      "END:VCARD"
+    ],
+    "expected": {
+      "uid": "u",
+      "fn": "Ana",
+      "email": "ana@example.com",
+      "tel": "600000000",
+      "note": "Hi"
+    }
+  },
+  {
+    "name": "escaped note",
+    "vcard": [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "UID:u",
+      "FN:Ana",
+      "NOTE:One\\nTwo\\, three\\; four",
+      "END:VCARD"
+    ],
+    "expected": {
+      "uid": "u",
+      "fn": "Ana",
+      "email": "",
+      "tel": "",
+      "note": "One\nTwo, three; four"
+    },
+    "server": {
+      "reason": "go-vcard leaves the backslash before a semicolon, which only matters when a query searches the text",
+      "expected": {
+        "uid": "u",
+        "fn": "Ana",
+        "email": "",
+        "tel": "",
+        "note": "One\nTwo, three\\; four"
+      }
+    }
+  },
+  {
+    "name": "escaped backslash before an n",
+    "vcard": [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "UID:u",
+      "FN:Ana",
+      "NOTE:C:\\\\new",
+      "END:VCARD"
+    ],
+    "expected": {
+      "uid": "u",
+      "fn": "Ana",
+      "email": "",
+      "tel": "",
+      "note": "C:\\new"
+    }
+  },
+  {
+    "name": "folded note",
+    "vcard": [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "UID:u",
+      "FN:Ana",
+      "NOTE:One tw",
+      "  three",
+      "END:VCARD"
+    ],
+    "expected": {
+      "uid": "u",
+      "fn": "Ana",
+      "email": "",
+      "tel": "",
+      "note": "One tw three"
+    }
+  },
+  {
+    "name": "grouped email",
+    "vcard": [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "UID:u",
+      "FN:Ana",
+      "item1.EMAIL;type=INTERNET:ana@example.com",
+      "item1.X-ABLabel:Work",
+      "END:VCARD"
+    ],
+    "expected": {
+      "uid": "u",
+      "fn": "Ana",
+      "email": "ana@example.com",
+      "tel": "",
+      "note": ""
+    }
+  },
+  {
+    "name": "quoted parameter with a colon",
+    "vcard": [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "UID:u",
+      "FN:Ana",
+      "TEL;X-LABEL=\"a:b\":600000000",
+      "END:VCARD"
+    ],
+    "expected": {
+      "uid": "u",
+      "fn": "Ana",
+      "email": "",
+      "tel": "600000000",
+      "note": ""
+    }
+  },
+  {
+    "name": "lower case names",
+    "vcard": [
+      "begin:vcard",
+      "version:3.0",
+      "uid:u",
+      "fn:Ana",
+      "end:vcard"
+    ],
+    "expected": {
+      "uid": "u",
+      "fn": "Ana",
+      "email": "",
+      "tel": "",
+      "note": ""
+    }
+  },
+  {
+    "name": "only the name",
+    "vcard": [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "UID:u",
+      "FN:Ana",
+      "END:VCARD"
+    ],
+    "expected": {
+      "uid": "u",
+      "fn": "Ana",
+      "email": "",
+      "tel": "",
+      "note": ""
+    }
+  },
+  {
+    "name": "no uid",
+    "vcard": [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "FN:Ana",
+      "END:VCARD"
+    ],
+    "expected": null
+  },
+  {
+    "name": "two cards",
+    "vcard": [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "UID:a",
+      "FN:A",
+      "END:VCARD",
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "UID:b",
+      "FN:B",
+      "END:VCARD"
+    ],
+    "expected": null
+  }
+]

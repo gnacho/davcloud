@@ -315,6 +315,9 @@ func TestFreeBusyQuery(t *testing.T) {
 		"e.ics": ev("e", "STATUS:TENTATIVE\r\n", "20260108T090000Z", "20260108T100000Z"),
 		"f.ics": ev("f", "RRULE:FREQ=WEEKLY;COUNT=3\r\n", "20251229T120000Z", "20251229T130000Z"), // instances on 5 and 12 Jan in range
 		"g.ics": ev("g", "", "20250101T090000Z", "20250101T100000Z"),                              // out of range
+		// Every date of the lists counts: only 19 Jan is left of the rule, and 21 Jan is added.
+		"h.ics": ev("h", "RRULE:FREQ=WEEKLY;COUNT=3\r\nEXDATE:20260112T150000Z,20260126T150000Z\r\nRDATE:20260121T150000Z\r\n", "20260112T150000Z", "20260112T160000Z"),
+		"i.ics": ev("i", "RDATE:20260123T150000Z\r\n", "20260122T150000Z", "20260122T160000Z"), // no RRULE
 	} {
 		if resp, out := do(t, "PUT", coll+name, data, nil); resp.StatusCode != http.StatusCreated {
 			t.Fatalf("PUT %s = %d: %s", name, resp.StatusCode, out)
@@ -330,6 +333,10 @@ func TestFreeBusyQuery(t *testing.T) {
 		"FREEBUSY;FBTYPE=BUSY:20260105T120000Z/20260105T130000Z",
 		"FREEBUSY;FBTYPE=BUSY:20260112T120000Z/20260112T130000Z",
 		"FREEBUSY;FBTYPE=BUSY-TENTATIVE:20260108T090000Z/20260108T100000Z",
+		"FREEBUSY;FBTYPE=BUSY:20260119T150000Z/20260119T160000Z",
+		"FREEBUSY;FBTYPE=BUSY:20260121T150000Z/20260121T160000Z",
+		"FREEBUSY;FBTYPE=BUSY:20260122T150000Z/20260122T160000Z",
+		"FREEBUSY;FBTYPE=BUSY:20260123T150000Z/20260123T160000Z",
 	}
 	for _, line := range want {
 		if !strings.Contains(out, line) {

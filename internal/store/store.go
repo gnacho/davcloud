@@ -721,7 +721,7 @@ func ObjectUID(raw []byte) string {
 	depth, want := 0, 1 // vCard: UID at the top level
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimRight(line, "\r")
-		name, value, ok := strings.Cut(line, ":")
+		name, value, ok := cutProperty(line)
 		if !ok {
 			continue
 		}
@@ -745,6 +745,21 @@ func ObjectUID(raw []byte) string {
 		}
 	}
 	return ""
+}
+
+// cutProperty splits a content line at the colon that ends the parameters. A
+// quoted parameter value may hold colons of its own.
+func cutProperty(line string) (name, value string, ok bool) {
+	quoted := false
+	for i := 0; i < len(line); i++ {
+		switch {
+		case line[i] == '"':
+			quoted = !quoted
+		case line[i] == ':' && !quoted:
+			return line[:i], line[i+1:], true
+		}
+	}
+	return "", "", false
 }
 
 // FindUID returns the name of the item of a collection whose UID is uid, or ""
