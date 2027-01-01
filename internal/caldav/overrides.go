@@ -38,9 +38,19 @@ func matchCalendarObject(filter webdavcaldav.CompFilter, obj *webdavcaldav.Calen
 // hasOverrides reports whether the object carries exceptions.
 func hasOverrides(comp *ical.Component) bool {
 	for _, child := range comp.Children {
-		if child.Name == ical.CompEvent && child.Props.Get(ical.PropRecurrenceID) != nil {
+		if mayRecur(child) && child.Props.Get(ical.PropRecurrenceID) != nil {
 			return true
 		}
+	}
+	return false
+}
+
+// mayRecur reports whether the component is of a type that may be a series with
+// exceptions, and not a VTIMEZONE.
+func mayRecur(comp *ical.Component) bool {
+	switch comp.Name {
+	case ical.CompEvent, ical.CompToDo, ical.CompJournal:
+		return true
 	}
 	return false
 }
@@ -67,7 +77,7 @@ func applyOverridesToRule(comp *ical.Component) {
 	var master *ical.Component
 	var overrides []*ical.Component
 	for _, child := range comp.Children {
-		if child.Name != ical.CompEvent {
+		if !mayRecur(child) {
 			continue
 		}
 		if child.Props.Get(ical.PropRecurrenceID) != nil {

@@ -308,18 +308,26 @@ func (b *Backend) QueryCalendarObjects(ctx context.Context, path string, query *
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		// Matching may give up on the recurrence, but only for itself: obj is
+		// what the client receives, and a series sent without its rule is lost
+		// as soon as the client saves it.
+		candidate := obj
 		if overInstanceBudget(obj.Data.Component, ranges, limit) {
 			log.Printf("caldav: %s expands to more than %d instances in the requested range, matching it as a single event", obj.Path, limit)
-			stripRecurrence(obj.Data.Component)
+			candidate.Data = &ical.Calendar{Component: withoutRecurrence(obj.Data.Component)}
 		}
-		ok, err := matchCalendarObject(query.CompFilter, &obj)
+		ok, err := matchCalendarObject(query.CompFilter, &candidate)
 		if err != nil {
 			log.Printf("caldav: recurrence expansion failed for %s (%v), matching as a single event", obj.Path, err)
-			stripRecurrence(obj.Data.Component)
-			ok, err = matchCalendarObject(query.CompFilter, &obj)
+			candidate.Data = &ical.Calendar{Component: withoutRecurrence(obj.Data.Component)}
+			ok, err = matchCalendarObject(query.CompFilter, &candidate)
 			if err != nil {
-				log.Printf("caldav: skipping unmatchable object %s: %v", obj.Path, err)
-				continue
+				// Only dates fail here, mostly a TZID that is not an IANA
+				// name ("W. Europe Standard Time", from Outlook). Leaving
+				// the object out hides it from the user for good, while a
+				// client discards one it did not need.
+				log.Printf("caldav: returning %s without matching it: %v", obj.Path, err)
+				ok = true
 			}
 		}
 		if ok {
@@ -329,16 +337,22 @@ func (b *Backend) QueryCalendarObjects(ctx context.Context, path string, query *
 	return out, nil
 }
 
-// stripRecurrence removes RRULE/RDATE/EXDATE from every component, so an
-// object whose recurrence data cannot be expanded is matched on its plain
-// dates instead of failing the query.
-func stripRecurrence(comp *ical.Component) {
-	for _, name := range []string{"RRULE", "RDATE", "EXDATE"} {
-		comp.Props.Del(name)
+// withoutRecurrence copies comp leaving out RRULE, RDATE and EXDATE at every
+// level, so an object whose recurrence data cannot be expanded is matched on its
+// plain dates instead of failing the query. comp is not modified.
+func withoutRecurrence(comp *ical.Component) *ical.Component {
+	out := &ical.Component{Name: comp.Name, Props: make(ical.Props, len(comp.Props))}
+	for name, values := range comp.Props {
+		switch name {
+		case ical.PropRecurrenceRule, ical.PropRecurrenceDates, ical.PropExceptionDates:
+		default:
+			out.Props[name] = values
+		}
 	}
 	for _, child := range comp.Children {
-		stripRecurrence(child)
+		out.Children = append(out.Children, withoutRecurrence(child))
 	}
+	return out
 }
 
 // timeRange is a [start, end] pair taken from a component filter.
@@ -351,7 +365,7 @@ type timeRange struct {
 // the VCALENDAR one.
 func queryRanges(f *webdavcaldav.CompFilter) []timeRange {
 	var out []timeRange
-	if !f.Start.IsZero() {
+	if !f.Start.IsZero() || !f.End.IsZero() {
 		out = append(out, timeRange{f.Start, f.End})
 	}
 	for i := range f.Comps {
@@ -388,14 +402,17 @@ func overInstanceBudget(comp *ical.Component, ranges []timeRange, limit int) boo
 			continue
 		}
 		var dtstart time.Time
-		if p := child.Props.Get("DTSTART"); p != nil {
-			if t, err := parseICalTime(p.Value); err == nil {
-				dtstart = t
+		// A task may repeat on its due date, without DTSTART.
+		for _, name := range []string{"DTSTART", "DUE"} {
+			if p := child.Props.Get(name); p != nil && dtstart.IsZero() {
+				if t, err := parseICalTime(p.Value); err == nil {
+					dtstart = t
+				}
 			}
 		}
 		for _, r := range ranges {
 			from := r.start
-			if !dtstart.IsZero() && dtstart.Before(from) {
+			if !dtstart.IsZero() && (from.IsZero() || dtstart.Before(from)) {
 				from = dtstart
 			}
 			end := r.end
