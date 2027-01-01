@@ -117,8 +117,7 @@ Para compilarlo necesitas Go 1.27.5+ (`npm` solo si quieres la web UI). Sin base
 de datos ni dependencias de runtime. Un binario de release o la imagen de
 contenedor ya se bastan solos.
 
-**Descargar una release** (las etiquetas van de `0.2` en `0.2`: `v0.2.0`,
-`v0.4.0`, ...):
+**Descargar una release**:
 
 ```bash
 curl -LO https://github.com/gnacho/davcloud/releases/latest/download/davcloud-linux-amd64
