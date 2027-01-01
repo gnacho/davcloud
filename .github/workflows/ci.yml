@@ -78,7 +78,13 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: npm ci
-        run: npm ci --no-fund --no-audit
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      # Only what ships to the browser; npm ci above skips its own report.
+      - name: audit
+        run: npm audit --omit=dev --audit-level=moderate
+      # vite build strips the types without checking them.
+      - name: typecheck
+        run: npm run typecheck
       - name: test
         run: npm run test
       - name: build
