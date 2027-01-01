@@ -26,8 +26,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"strings"
 
@@ -89,10 +91,16 @@ func (h *Handler) externalPrefix(r *http.Request) string {
 // internalPath strips both the mount prefix and X-Script-Name, so the handler
 // works whether or not the proxy forwards the prefix in the path.
 func (h *Handler) internalPath(r *http.Request) string {
-	p := r.URL.Path
+	return h.stripPrefix(r, r.URL.Path)
+}
+
+// stripPrefix is internalPath for any path a client may send. A prefix only
+// counts as whole segments: with "/caldav" already stripped by the proxy,
+// "/caldavid/" is the home set of a user.
+func (h *Handler) stripPrefix(r *http.Request, p string) string {
 	for _, pre := range []string{r.Header.Get("X-Script-Name"), h.Prefix} {
 		pre = "/" + strings.Trim(pre, "/")
-		if pre != "/" && strings.HasPrefix(p, pre) {
+		if pre != "/" && (p == pre || strings.HasPrefix(p, pre+"/")) {
 			p = strings.TrimPrefix(p, pre)
 			break
 		}
@@ -153,7 +161,7 @@ func (h *Handler) resolve(r *http.Request) (*resource, error) {
 			return nil, errNotFound
 		}
 		if _, err := h.Store.ItemETag(user, segs[1], segs[2]); err != nil {
-			return nil, errNotFound
+			return nil, readError(err, segs[1], segs[2])
 		}
 		res.coll, res.collObj, res.item = segs[1], c, segs[2]
 	default:
@@ -216,22 +224,40 @@ func (h *Handler) collections(user string) ([]store.Collection, error) {
 // value that changes whenever the collection content changes, so clients can
 // detect changes without listing every item. The same value is the getctag
 // and the name of the sync token.
-func (h *Handler) collectionState(user, coll string) (map[string]string, string) {
+//
+// An item that is there but cannot be read is an error, not an absence: left
+// out of the listing, sync-collection would report it as deleted and every
+// client would drop its copy.
+func (h *Handler) collectionState(user, coll string) (map[string]string, string, error) {
 	names, err := h.Store.ListItems(user, coll)
 	if err != nil {
-		return nil, ""
+		return nil, "", fmt.Errorf("cannot list %s/%s: %w", user, coll, err)
 	}
 	state := make(map[string]string, len(names))
 	var sb strings.Builder
 	for _, n := range names { // ListItems is sorted by name
 		etag, err := h.Store.ItemETag(user, coll, n)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // deleted since the listing
+		}
 		if err != nil {
-			continue
+			return nil, "", fmt.Errorf("cannot read %s/%s/%s: %w", user, coll, n, err)
 		}
 		state[n] = etag
 		fmt.Fprintf(&sb, "%s:%s\n", n, etag)
 	}
-	return state, store.ETag([]byte(sb.String()))
+	return state, store.ETag([]byte(sb.String())), nil
+}
+
+// readError answers a failed read of an object: 404 only when it does not
+// exist. Clients delete their copy on a 404, so a permission or disk problem
+// has to be a server error.
+func readError(err error, coll, item string) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return errNotFound
+	}
+	log.Printf("dav: cannot read %s/%s: %v", coll, item, err)
+	return &davError{code: http.StatusInternalServerError, msg: "dav: cannot read the object"}
 }
 
 // ServeHTTP dispatches by method: the ones whose Radicale semantics differ
@@ -261,6 +287,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeError(w, err)
 		}
+	case "MOVE":
+		err := h.handleMove(w, r)
+		if err != nil {
+			writeError(w, err)
+		}
 	case "PUT":
 		err := h.handlePut(w, r)
 		if err != nil {
@@ -273,7 +304,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "OPTIONS":
 		h.setDavHeaders(w)
-		w.Header().Set("Allow", "OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCOL, MKCALENDAR")
+		w.Header().Set("Allow", "OPTIONS, GET, HEAD, PUT, DELETE, MOVE, PROPFIND, PROPPATCH, REPORT, MKCOL, MKCALENDAR")
 		w.WriteHeader(http.StatusOK)
 	case "REPORT":
 		err := h.handleReport(w, r)
@@ -373,7 +404,7 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) error {
 		defer unlock()
 		current, err := h.Store.ItemETag(res.user, res.coll, res.item)
 		if err != nil {
-			return &davError{code: http.StatusNotFound, msg: "dav: object not found"}
+			return readError(err, res.coll, res.item)
 		}
 		if err := matchPreconditions(r, current); err != nil {
 			return err
@@ -382,6 +413,10 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) error {
 			return &davError{code: http.StatusNotFound, msg: "dav: object not found"}
 		}
 	} else {
+		// The lock keeps a PUT in flight from landing in a collection that is
+		// being removed.
+		unlock := h.Store.LockCollection(res.user, res.coll)
+		defer unlock()
 		if err := h.Store.DeleteCollection(res.user, res.coll); err != nil {
 			return &davError{code: http.StatusNotFound, msg: "dav: collection not found"}
 		}
@@ -430,6 +465,10 @@ func (h *Handler) handleMkcol(w http.ResponseWriter, r *http.Request) error {
 		kind = KindAddressBook
 	} else if body.Set.Prop.Resourcetype.Calendar != nil {
 		kind = KindCalendar
+	}
+	if kind != h.Kind {
+		// It would be created and then listed nowhere under this home set.
+		return &davError{code: http.StatusForbidden, msg: "dav: calendars are created under the CalDAV home set and address books under the CardDAV one"}
 	}
 
 	name := body.Set.Prop.DisplayName

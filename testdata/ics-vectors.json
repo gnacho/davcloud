@@ -1,0 +1,253 @@
+[
+  {
+    "name": "plain event",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "SUMMARY:Lunch",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "expected": {
+      "uid": "u",
+      "title": "Lunch"
+    }
+  },
+  {
+    "name": "escaped text",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "SUMMARY:One\\, two\\; three \\\\ four",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "expected": {
+      "uid": "u",
+      "title": "One, two; three \\ four"
+    }
+  },
+  {
+    "name": "folded summary",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "SUMMARY:One tw",
+      "  three",
+      " four",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "expected": {
+      "uid": "u",
+      "title": "One tw threefour"
+    }
+  },
+  {
+    "name": "accents and emoji",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "SUMMARY:Reunión 🎉",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "expected": {
+      "uid": "u",
+      "title": "Reunión 🎉"
+    }
+  },
+  {
+    "name": "no summary",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "expected": {
+      "uid": "u",
+      "title": ""
+    }
+  },
+  {
+    "name": "lower case names",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "begin:vevent",
+      "uid:u",
+      "dtstamp:20260101T000000Z",
+      "dtstart:20260105T090000Z",
+      "summary:Lower",
+      "end:vevent",
+      "END:VCALENDAR"
+    ],
+    "expected": {
+      "uid": "u",
+      "title": "Lower"
+    }
+  },
+  {
+    "name": "quoted parameter with a colon",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "SUMMARY;ALTREP=\"http://x.example/a;b\":Linked",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "expected": {
+      "uid": "u",
+      "title": "Linked"
+    }
+  },
+  {
+    "name": "folded uid",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:abc",
+      " def",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "SUMMARY:Folded",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "expected": {
+      "uid": "abcdef",
+      "title": "Folded"
+    }
+  },
+  {
+    "name": "quoted parameter on the uid",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID;X-A=\"b:c\":abc",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "SUMMARY:Param",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "expected": {
+      "uid": "abc",
+      "title": "Param"
+    }
+  },
+  {
+    "name": "alarm with its own uid",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "SUMMARY:Alarm",
+      "BEGIN:VALARM",
+      "UID:alarm",
+      "ACTION:DISPLAY",
+      "DESCRIPTION:x",
+      "TRIGGER:-PT5M",
+      "END:VALARM",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "expected": {
+      "uid": "u",
+      "title": "Alarm"
+    }
+  },
+  {
+    "name": "no uid",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "expected": null
+  },
+  {
+    "name": "two events with different uids",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:a",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:b",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "expected": null
+  },
+  {
+    "name": "not a calendar",
+    "ics": [
+      "hello"
+    ],
+    "expected": null
+  }
+]

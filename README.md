@@ -27,7 +27,7 @@ as well, for those who prefer one).
 - **Shared DAV plumbing**: PROPFIND (Depth 0/1/infinity, `prop`/`allprop`/
   `propname`, 404 propstat for unknown properties), PROPPATCH with RFC 4918
   atomicity (rename, `calendar-color`, descriptions), conditional PUT/GET
-  (`If-Match`, `If-None-Match`, 304s), DELETE, MKCOL/MKCALENDAR, OPTIONS and
+  (`If-Match`, `If-None-Match`, 304s), DELETE, MOVE of objects, MKCOL/MKCALENDAR, OPTIONS and
   `/.well-known/caldav|carddav` discovery.
 - **Multi-user, proxy-agnostic auth**: every request carries the identity in a
   header injected by the proxy (default `X-Remote-User`, configurable); the
@@ -255,7 +255,8 @@ again, read every item davcloud had written (same UIDs and fields, same
 collection properties) and left the files untouched, so going back is a service
 switch. The soak period is still running, so treat it as software in active
 development. The phase list and what is left are in
-[PLAN.md](PLAN.md). Tagged releases are published from `v*` tags: static
+[PLAN.md](PLAN.md), and the manual checks done before each release are in
+[docs/release-testing.md](docs/release-testing.md). Tagged releases are published from `v*` tags: static
 binaries for `linux/amd64` and `linux/arm64` with their checksums, and a
 multi-arch image at `ghcr.io/gnacho/davcloud`. Covered by 40 Go tests and 10 web
 tests, CI on every push (test, lint, security, web, container image), and a

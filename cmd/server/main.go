@@ -207,6 +207,12 @@ func isLoopback(addr string) bool {
 // side routes work on reload.
 func spaHandler(uiDir string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// The UI keeps an app token in the session storage and shows text written by other
+		// people (invitations, shared contacts), so nothing but its own
+		// scripts may run. FullCalendar and React set styles inline.
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		clean := filepath.Clean("/" + r.URL.Path)
 		full := filepath.Join(uiDir, clean)
 		if fi, err := os.Stat(full); err == nil && !fi.IsDir() {

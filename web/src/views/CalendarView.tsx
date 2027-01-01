@@ -5,14 +5,23 @@ import timeGridPlugin from "@fullcalendar/timegrid";
 import interactionPlugin from "@fullcalendar/interaction";
 import type { DAVCalendar } from "tsdav";
 import { loadCalendarObjects, saveEventObject, removeEventObject } from "../lib/dav";
-import { buildEventICS, expandICS, type Ev } from "../lib/ics";
-import { Btn, Field, Modal, Spinner } from "../components/ui";
+import { buildEventICS, editEventICS, expandICS, NO_TITLE, type Ev } from "../lib/ics";
+import { Btn, Field, FormError, Modal, Spinner, useSubmit } from "../components/ui";
 
 // Paleta de colores de Google Calendar
 const PALETTE = [
   "#7986cb", "#33b679", "#8e24aa", "#e67c73",
   "#f6c026", "#f5511d", "#039be5", "#616161",
 ];
+
+const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+
+// A date on its own would be read as midnight UTC, the day before in America.
+// Null while the field is empty or half written.
+function fromInput(value: string, allDay: boolean): Date | null {
+  const d = new Date(allDay ? `${value}T00:00` : value);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
 
 export interface CalApi {
   today(): void;
@@ -48,6 +57,7 @@ const CalendarView = forwardRef(function CalendarView(
   const [events, setEvents] = useState<Ev[]>([]);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const { busy, error, submit, reset } = useSubmit();
   const range = useRef<{ start: Date; end: Date }>({ start: new Date(), end: new Date() });
   const calRef = useRef<FullCalendar>(null);
 
@@ -109,25 +119,32 @@ const CalendarView = forwardRef(function CalendarView(
   );
 
   function openCreate(start: Date, allDay: boolean) {
-    const end = allDay
-      ? new Date(start.getTime() + 24 * 3600 * 1000)
-      : new Date(start.getTime() + 3600 * 1000);
-    setDraft({ existing: null, title: "", start, end, allDay });
+    const end = allDay ? addDays(start, 1) : new Date(start.getTime() + 3600 * 1000);
+    open({ existing: null, title: "", start, end, allDay });
   }
 
-  const save = async () => {
-    if (!draft) return;
+  // After a refused write, what is on screen may be out of date.
+  const close = () => {
+    setDraft(null);
+    if (error) reload().catch(() => {});
+  };
+
+  function open(d: Draft) {
+    reset();
+    setDraft(d);
+  }
+
+  const series = !!draft?.existing?.recurring;
+  // An all-day event lasts at least a day, and its end is the day after.
+  const valid = !!draft && (draft.allDay ? draft.end > draft.start : draft.end >= draft.start);
+
+  const save = submit(async () => {
+    if (!draft || series || !valid) return;
     const cal = calendars.find((c) =>
       draft.existing ? draft.existing.url.startsWith(c.url) : visible.has(c.url)
     ) ?? calendars.find((c) => visible.has(c.url));
     if (!cal) return;
-    const ics = buildEventICS({
-      uid: draft.existing?.uid,
-      title: draft.title || "(sin título)",
-      start: draft.start,
-      end: draft.end,
-      allDay: draft.allDay,
-    });
+    const ics = draft.existing ? editEventICS(draft.existing.raw, draft) : buildEventICS(draft);
     await saveEventObject(
       cal,
       draft.existing ? { url: draft.existing.url, etag: draft.existing.etag } : null,
@@ -136,9 +153,9 @@ const CalendarView = forwardRef(function CalendarView(
     setDraft(null);
     await reload();
     onChanged();
-  };
+  });
 
-  const remove = async () => {
+  const remove = submit(async () => {
     if (!draft?.existing) return;
     const cal = calendars.find((c) => draft.existing!.url.startsWith(c.url));
     if (!cal) return;
@@ -146,7 +163,7 @@ const CalendarView = forwardRef(function CalendarView(
     setDraft(null);
     await reload();
     onChanged();
-  };
+  });
 
   const toLocalInput = (d: Date, allDay: boolean) => {
     const pad = (n: number) => String(n).padStart(2, "0");
@@ -176,23 +193,24 @@ const CalendarView = forwardRef(function CalendarView(
             reload().catch(() => {});
           }}
           dateClick={(a) => openCreate(a.date, a.allDay)}
-          select={(a) => setDraft({ existing: null, title: "", start: a.start, end: a.end ?? a.start, allDay: a.allDay })}
+          select={(a) => open({ existing: null, title: "", start: a.start, end: a.end ?? a.start, allDay: a.allDay })}
           eventClick={(a) => {
             const ev = (a.event.extendedProps as any).ev as Ev;
-            setDraft({ existing: ev, title: ev.title, start: ev.start, end: ev.end, allDay: ev.allDay });
+            open({ existing: ev, title: ev.title === NO_TITLE ? "" : ev.title, start: ev.start, end: ev.end, allDay: ev.allDay });
           }}
         />
       )}
 
       {draft && (
-        <Modal title={draft.existing ? "Editar evento" : "Nuevo evento"} onClose={() => setDraft(null)}>
+        <Modal title={draft.existing ? "Editar evento" : "Nuevo evento"} onClose={close}>
           <div className="space-y-3">
             <Field
               label="Título"
               autoFocus
               value={draft.title}
               onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-              onKeyDown={(e) => e.key === "Enter" && save()}
+              onKeyDown={(e) => e.key === "Enter" && !busy && save()}
+              disabled={series}
               placeholder="Añadir título"
             />
             <div className="grid grid-cols-2 gap-3">
@@ -200,25 +218,34 @@ const CalendarView = forwardRef(function CalendarView(
                 label={draft.allDay ? "Día" : "Inicio"}
                 type={draft.allDay ? "date" : "datetime-local"}
                 value={toLocalInput(draft.start, draft.allDay)}
-                onChange={(e) => setDraft({ ...draft, start: new Date(e.target.value) })}
+                onChange={(e) => {
+                  const start = fromInput(e.target.value, draft.allDay);
+                  if (start) setDraft({ ...draft, start });
+                }}
+                disabled={series}
               />
               <Field
                 label="Fin"
                 type={draft.allDay ? "date" : "datetime-local"}
-                value={toLocalInput(draft.end, draft.allDay)}
-                onChange={(e) => setDraft({ ...draft, end: new Date(e.target.value) })}
+                value={toLocalInput(draft.allDay ? addDays(draft.end, -1) : draft.end, draft.allDay)}
+                onChange={(e) => {
+                  const end = fromInput(e.target.value, draft.allDay);
+                  if (end) setDraft({ ...draft, end: draft.allDay ? addDays(end, 1) : end });
+                }}
+                disabled={series}
               />
             </div>
-            {draft.existing?.recurring && (
+            {series && (
               <p className="text-xs text-[#e37400] bg-[#fef7e0] border border-[#feefc3] rounded-lg px-3 py-2">
-                Evento recurrente: al guardar se convertirá en un evento único.
+                Este evento se repite y aquí solo se puede consultar. Edítalo desde otro cliente. Eliminar borra la serie entera.
               </p>
             )}
+            <FormError text={valid ? error : "El fin es anterior al inicio."} />
             <div className="flex items-center justify-between pt-2">
-              <div>{draft.existing && <Btn variant="danger" onClick={remove}>Eliminar</Btn>}</div>
+              <div>{draft.existing && <Btn variant="danger" onClick={remove} disabled={busy}>{series ? "Eliminar la serie" : "Eliminar"}</Btn>}</div>
               <div className="flex gap-2">
-                <Btn onClick={() => setDraft(null)}>Cancelar</Btn>
-                <Btn variant="primary" onClick={save}>Guardar</Btn>
+                <Btn onClick={close}>Cancelar</Btn>
+                {!series && <Btn variant="primary" onClick={save} disabled={busy || !valid}>Guardar</Btn>}
               </div>
             </div>
           </div>

@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -302,13 +303,22 @@ func (h *Handler) propsForResource(r *http.Request, res *resource) []propEntry {
 			rt.WriteString(element(part, ""))
 		}
 		// One listing serves both values: the ctag is the token name.
-		token := h.syncToken(res.user, res.coll)
+		token, _, err := h.syncToken(res.user, res.coll)
 		props := []propEntry{
 			{nsDAV, "resourcetype", rt.String()},
 			{nsDAV, "displayname", esc(res.collObj.DisplayName)},
 			{nsDAV, "getcontenttype", esc(h.contentType())},
-			{nsCS, "getctag", esc(strings.TrimPrefix(token, syncTokenPrefix))},
-			{nsDAV, "sync-token", esc(token)},
+		}
+		if err != nil {
+			// Without them (404 in the propstat) the client asks for the
+			// collection itself, which reports the problem. The rest of the
+			// home set is still served.
+			log.Printf("dav: no sync token: %v", err)
+		} else {
+			props = append(props,
+				propEntry{nsCS, "getctag", esc(strings.TrimPrefix(token, syncTokenPrefix))},
+				propEntry{nsDAV, "sync-token", esc(token)},
+			)
 		}
 		if h.MaxItemSize > 0 {
 			// The cap the endpoint applies to a single object, announced so a
@@ -332,15 +342,14 @@ func (h *Handler) propsForResource(r *http.Request, res *resource) []propEntry {
 
 	default:
 		// Calendar or address object.
-		etag := ""
-		if e, err := h.Store.ItemETag(res.user, res.coll, res.item); err == nil {
-			etag = store.QuoteETag(e)
-		}
-		return append([]propEntry{
+		props := []propEntry{
 			{nsDAV, "resourcetype", ""},
-			{nsDAV, "getetag", esc(etag)},
 			{nsDAV, "getcontenttype", esc(h.contentType())},
-		}, common...)
+		}
+		if e, err := h.Store.ItemETag(res.user, res.coll, res.item); err == nil {
+			props = append(props, propEntry{nsDAV, "getetag", esc(store.QuoteETag(e))})
+		}
+		return append(props, common...)
 	}
 }
 

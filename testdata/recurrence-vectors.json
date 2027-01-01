@@ -1,0 +1,488 @@
+[
+  {
+    "name": "single event",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260105T093000Z",
+        "end": "20260105T094500Z",
+        "expected": true
+      },
+      {
+        "start": "20260105T103000Z",
+        "end": "20260105T110000Z",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "name": "duration instead of an end",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DURATION:PT2H",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260105T103000Z",
+        "end": "20260105T104500Z",
+        "expected": true
+      },
+      {
+        "start": "20260105T113000Z",
+        "end": "20260105T120000Z",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "name": "all-day event",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART;VALUE=DATE:20260105",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260105T120000Z",
+        "end": "20260105T130000Z",
+        "expected": true
+      },
+      {
+        "start": "20260106T120000Z",
+        "end": "20260106T130000Z",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "name": "all-day event over two days",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART;VALUE=DATE:20260105",
+      "DTEND;VALUE=DATE:20260107",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260106T120000Z",
+        "end": "20260106T130000Z",
+        "expected": true
+      },
+      {
+        "start": "20260107T120000Z",
+        "end": "20260107T130000Z",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "name": "weekly with a count",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "RRULE:FREQ=WEEKLY;COUNT=3",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260112T090000Z",
+        "end": "20260112T100000Z",
+        "expected": true
+      },
+      {
+        "start": "20260113T090000Z",
+        "end": "20260113T100000Z",
+        "expected": false
+      },
+      {
+        "start": "20260126T090000Z",
+        "end": "20260126T100000Z",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "name": "weekly until a date",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "RRULE:FREQ=WEEKLY;UNTIL=20260119T090000Z",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260119T090000Z",
+        "end": "20260119T100000Z",
+        "expected": true
+      },
+      {
+        "start": "20260126T090000Z",
+        "end": "20260126T100000Z",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "name": "last friday of the month",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260130T090000Z",
+      "DTEND:20260130T100000Z",
+      "RRULE:FREQ=MONTHLY;BYDAY=-1FR",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260227T090000Z",
+        "end": "20260227T100000Z",
+        "expected": true
+      },
+      {
+        "start": "20260220T090000Z",
+        "end": "20260220T100000Z",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "name": "yearly on 29 February",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20240229T090000Z",
+      "DTEND:20240229T100000Z",
+      "RRULE:FREQ=YEARLY",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260228T090000Z",
+        "end": "20260228T100000Z",
+        "expected": false
+      },
+      {
+        "start": "20260301T090000Z",
+        "end": "20260301T100000Z",
+        "expected": false
+      },
+      {
+        "start": "20280229T090000Z",
+        "end": "20280229T100000Z",
+        "expected": true
+      }
+    ]
+  },
+  {
+    "name": "excluded date",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "RRULE:FREQ=WEEKLY;COUNT=3",
+      "EXDATE:20260112T090000Z",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260112T090000Z",
+        "end": "20260112T100000Z",
+        "expected": false
+      },
+      {
+        "start": "20260119T090000Z",
+        "end": "20260119T100000Z",
+        "expected": true
+      }
+    ]
+  },
+  {
+    "name": "extra date without a rule",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "RDATE:20260107T090000Z",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260105T090000Z",
+        "end": "20260105T100000Z",
+        "expected": true
+      },
+      {
+        "start": "20260107T090000Z",
+        "end": "20260107T100000Z",
+        "expected": true
+      }
+    ]
+  },
+  {
+    "name": "occurrence moved by an override",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "RRULE:FREQ=WEEKLY;COUNT=3",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "RECURRENCE-ID:20260112T090000Z",
+      "DTSTART:20260112T150000Z",
+      "DTEND:20260112T160000Z",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260112T090000Z",
+        "end": "20260112T100000Z",
+        "expected": false
+      },
+      {
+        "start": "20260112T150000Z",
+        "end": "20260112T160000Z",
+        "expected": true
+      }
+    ]
+  },
+  {
+    "name": "daily for years",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20200101T090000Z",
+      "DTEND:20200101T100000Z",
+      "RRULE:FREQ=DAILY",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260105T090000Z",
+        "end": "20260105T100000Z",
+        "expected": true
+      },
+      {
+        "start": "20260105T110000Z",
+        "end": "20260105T120000Z",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "name": "time zone without its definition",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART;TZID=Europe/Madrid:20260710T100000",
+      "DTEND;TZID=Europe/Madrid:20260710T110000",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260710T081500Z",
+        "end": "20260710T084500Z",
+        "expected": true
+      },
+      {
+        "start": "20260710T101500Z",
+        "end": "20260710T104500Z",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "name": "weekly across a clock change",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VTIMEZONE",
+      "TZID:Europe/Madrid",
+      "BEGIN:STANDARD",
+      "DTSTART:19701025T030000",
+      "TZOFFSETFROM:+0200",
+      "TZOFFSETTO:+0100",
+      "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU",
+      "END:STANDARD",
+      "BEGIN:DAYLIGHT",
+      "DTSTART:19700329T020000",
+      "TZOFFSETFROM:+0100",
+      "TZOFFSETTO:+0200",
+      "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU",
+      "END:DAYLIGHT",
+      "END:VTIMEZONE",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART;TZID=Europe/Madrid:20260325T100000",
+      "DTEND;TZID=Europe/Madrid:20260325T110000",
+      "RRULE:FREQ=WEEKLY;COUNT=3",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260325T091500Z",
+        "end": "20260325T094500Z",
+        "expected": true
+      },
+      {
+        "start": "20260401T081500Z",
+        "end": "20260401T084500Z",
+        "expected": true
+      },
+      {
+        "start": "20260401T091500Z",
+        "end": "20260401T094500Z",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "name": "broken rule",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "RRULE:FREQ=NEVER",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260105T090000Z",
+        "end": "20260105T100000Z",
+        "expected": true
+      },
+      {
+        "start": "20260112T090000Z",
+        "end": "20260112T100000Z",
+        "expected": false
+      }
+    ]
+  },
+  {
+    "name": "list of excluded dates",
+    "ics": [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//davcloud//vectors//EN",
+      "BEGIN:VEVENT",
+      "UID:u",
+      "DTSTAMP:20260101T000000Z",
+      "DTSTART:20260105T090000Z",
+      "DTEND:20260105T100000Z",
+      "RRULE:FREQ=WEEKLY;COUNT=5",
+      "EXDATE:20260112T090000Z,20260119T090000Z",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ],
+    "windows": [
+      {
+        "start": "20260112T090000Z",
+        "end": "20260112T100000Z",
+        "expected": false
+      },
+      {
+        "start": "20260119T090000Z",
+        "end": "20260119T100000Z",
+        "expected": false
+      },
+      {
+        "start": "20260126T090000Z",
+        "end": "20260126T100000Z",
+        "expected": true
+      }
+    ]
+  }
+]
