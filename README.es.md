@@ -270,8 +270,8 @@ ntfy o Sunup. Lo que conviene saber antes de activarlos:
 - Los cambios se agrupan: el mensaje sale tras dos segundos sin cambios, o a los
   quince si no paran de llegar.
 - La clave de firma y los registros están en `<volumen>/.davcloud-push/`, junto
-  a `collection-root`, donde Radicale no mira. Si se pierde la clave, los
-  clientes tienen que volver a suscribirse, y DAVx5 lo hace solo.
+  a `collection-root`, donde Radicale no mira. Incluye la clave en
+  tus copias de seguridad: sin ella, los clientes tienen que volver a suscribirse.
 
 **Límites** (los valores por defecto están elegidos para coincidir con la
 configuración de Radicale):

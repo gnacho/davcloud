@@ -38,6 +38,7 @@ client. Check each change in a second client, not only in the one that made it.
 | Create a contact with photo, birthday, two phones and an accent in the name, then edit one phone elsewhere | The rest of the card stays |
 | Delete an event and a contact | They go away in the second client and do not come back after a sync |
 | Rename a calendar and change its colour | Both reach the second client |
+| With `-push-url` set and a UnifiedPush app on the phone, change an event in another client | DAVx5 syncs within seconds without touching it |
 
 ## Built-in web UI
 

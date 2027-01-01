@@ -257,8 +257,8 @@ ntfy or Sunup. What to know before turning it on:
 - Changes are grouped: the message leaves after two seconds without changes, or
   after fifteen if they keep coming.
 - The signing key and the registrations are in `<volume>/.davcloud-push/`, next
-  to `collection-root`, where Radicale does not look. Losing the key means that
-  clients have to subscribe again, which DAVx5 does by itself.
+  to `collection-root`, where Radicale does not look. Keep the key in your
+  backups: without it, clients have to subscribe again.
 
 **Limits** (defaults chosen to match Radicale's own configuration):
 
