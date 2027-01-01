@@ -81,6 +81,8 @@ func isProtectedProp(space, local string) bool {
 		case "addressbook-home-set", "max-resource-size", "supported-collation-set":
 			return true
 		}
+	case nsPush:
+		return true
 	case nsCS:
 		if local == "getctag" {
 			return true
@@ -207,6 +209,7 @@ func (h *Handler) handleProppatch(w http.ResponseWriter, r *http.Request) error 
 		if err != nil {
 			return &davError{code: http.StatusInternalServerError, msg: fmt.Sprintf("dav: cannot update collection properties: %v", err)}
 		}
+		h.notifyProperties(r, res.user, res.coll)
 	} else {
 		// Nothing is applied: mark the would-be successes as failed
 		// dependency.
@@ -256,6 +259,8 @@ func (h *Handler) renderPropPatchResponse(w http.ResponseWriter, r *http.Request
 				p = "CS"
 			case nsICal:
 				p = "IC"
+			case nsPush:
+				p = "P"
 			default:
 				p = fmt.Sprintf("ns%d", next)
 				next++

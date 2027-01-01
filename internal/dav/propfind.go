@@ -294,7 +294,7 @@ func (h *Handler) propsForResource(r *http.Request, res *resource) []propEntry {
 		return append([]propEntry{
 			{nsDAV, "resourcetype", element("D:collection", "")},
 			{nsDAV, "displayname", esc(res.user)},
-		}, append(common, homeSet)...)
+		}, append(append(common, homeSet), h.pushProps(res)...)...)
 
 	case res.item == "":
 		// Collection.
@@ -338,6 +338,7 @@ func (h *Handler) propsForResource(r *http.Request, res *resource) []propEntry {
 		}
 		// Client properties written via PROPPATCH (e.g. ICAL:calendar-color).
 		props = append(props, extraProps(res.collObj)...)
+		props = append(props, h.pushProps(res)...)
 		return append(props, append(common, homeSet)...)
 
 	default:
@@ -458,7 +459,7 @@ func (h *Handler) handlePropfind(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	w.Header().Set("Content-Type", `application/xml; charset="utf-8"`)
-	w.Header().Set("DAV", davHeader(h.Kind))
+	w.Header().Set("DAV", h.davHeader())
 	w.WriteHeader(http.StatusMultiStatus)
 	_, _ = w.Write([]byte(xml.Header))
 	_, _ = w.Write(h.renderMultiStatus(r, req, targets))
@@ -498,6 +499,8 @@ func (h *Handler) renderMultiStatusWithToken(r *http.Request, req *propfindReque
 				p = "CS"
 			case nsICal:
 				p = "IC"
+			case nsPush:
+				p = "P"
 			default:
 				p = fmt.Sprintf("ns%d", next)
 				next++

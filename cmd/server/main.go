@@ -30,6 +30,7 @@ import (
 	caldavbe "davcloud/internal/caldav"
 	carddavbe "davcloud/internal/carddav"
 	"davcloud/internal/dav"
+	"davcloud/internal/push"
 	"davcloud/internal/store"
 )
 
@@ -85,6 +86,12 @@ func newHandler(st *store.Store, uiDir, devUser string, davRoot bool, lim limits
 // deployment's proxy.yaml). The SPA is not served in that mode, because every
 // path belongs to DAV; that matches how Radicale runs behind the proxy.
 func newHandlerWithHeader(st *store.Store, uiDir, devUser, userHeader string, davRoot bool, lim limits) http.Handler {
+	return newHandlerWithPush(st, uiDir, devUser, userHeader, davRoot, lim, nil)
+}
+
+// newHandlerWithPush is newHandlerWithHeader with WebDAV-Push, unless pushes
+// is nil.
+func newHandlerWithPush(st *store.Store, uiDir, devUser, userHeader string, davRoot bool, lim limits, pushes *push.Service) http.Handler {
 	mw := auth.MiddlewareWithHeader(devUser, userHeader)
 
 	calBackend := caldavbe.New(st, "/caldav")
@@ -97,6 +104,7 @@ func newHandlerWithHeader(st *store.Store, uiDir, devUser, userHeader string, da
 		Prefix:      "/caldav",
 		MaxItemSize: lim.ItemSize,
 		MaxExpand:   lim.Expand,
+		Push:        pushes,
 		Legacy:      &caldav.Handler{Backend: calBackend, Prefix: "/caldav"},
 	}
 	cardHandler := &dav.Handler{
@@ -104,6 +112,7 @@ func newHandlerWithHeader(st *store.Store, uiDir, devUser, userHeader string, da
 		Store:       st,
 		Prefix:      "/carddav",
 		MaxItemSize: lim.ItemSize,
+		Push:        pushes,
 		Legacy:      &carddav.Handler{Backend: cardBackend, Prefix: "/carddav"},
 	}
 
@@ -267,6 +276,8 @@ func main() {
 	maxItemSize := flag.Int64("max-item-size", envInt64("DAVCLOUD_MAX_ITEM_SIZE", defaultMaxItemSize), "maximum size of a single calendar object or vCard in bytes")
 	proxySecret := flag.String("proxy-secret", envOr("DAVCLOUD_PROXY_SECRET", ""), "if set, every request must carry it in the "+auth.ProxySecretHeader+" header (set by the proxy), so only the proxy can assert X-Remote-User")
 	maxExpand := flag.Int("max-expand", int(envInt64("DAVCLOUD_MAX_EXPAND", int64(defaultMaxExpand))), "maximum recurrence instances one object may expand to while matching a time-range query")
+	pushURL := flag.String("push-url", envOr("DAVCLOUD_PUSH_URL", ""), "turn on WebDAV-Push; the value is the public URL of the server, e.g. https://cloud.example.com. davcloud then sends requests to the push services of the clients")
+	pushAllowHosts := flag.String("push-allow-hosts", envOr("DAVCLOUD_PUSH_ALLOW_HOSTS", ""), "comma separated push service hosts that may be at a private address, such as an ntfy server in the same network")
 	flag.Parse()
 	if *showVersion {
 		fmt.Printf("davcloud %s (commit %s, built %s)\n", version, commit, date)
@@ -294,7 +305,16 @@ func main() {
 	} else if *devUser == "" && !isLoopback(*addr) {
 		log.Printf("davcloud: WARNING listening on %s without -proxy-secret: anyone who can reach this port can act as any user by setting X-Remote-User", *addr)
 	}
-	h := auth.ProxySecret(*proxySecret)(newHandlerWithHeader(st, *uiDir, *devUser, *remoteUserHeader, *davRoot, lim))
+	var pushes *push.Service
+	if *pushURL != "" {
+		var err error
+		pushes, err = push.New(push.Config{DataDir: *dataDir, PublicURL: *pushURL, AllowHosts: strings.Split(*pushAllowHosts, ",")})
+		if err != nil {
+			log.Fatalf("davcloud: %v", err)
+		}
+		log.Printf("davcloud: WebDAV-Push is on, registration URLs start with %s", pushes.PublicURL())
+	}
+	h := auth.ProxySecret(*proxySecret)(newHandlerWithPush(st, *uiDir, *devUser, *remoteUserHeader, *davRoot, lim, pushes))
 	if err := newServer(*addr, h).ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}

@@ -36,6 +36,8 @@ as well, for those who prefer one).
 - **Automatic per-user bootstrap**: first access creates the user's
   "Personal Calendar" and "Personal Address Book", like Radicale's
   predefined collections.
+- **Push** (optional): with [WebDAV-Push](https://github.com/bitfireAT/webdav-push),
+  DAVx5 hears about a change in seconds instead of waiting for its next sync.
 - Plus an optional built-in web UI (React + FullCalendar) for standalone
   use, served by the same binary.
 
@@ -233,6 +235,30 @@ proxy add it to every request:
 ```
 
 Requests without it get 401 (OPTIONS aside, which touches no data).
+
+**Push.** Off by default. To turn it on, start davcloud with the public URL of
+the server:
+
+```bash
+davcloud -push-url https://cloud.example.com ...   # or DAVCLOUD_PUSH_URL
+```
+
+Nothing changes in the OpenCloud proxy. On the phone, DAVx5 needs a
+[UnifiedPush](https://unifiedpush.org/users/distributors/) distributor, such as
+ntfy or Sunup. What to know before turning it on:
+
+- davcloud makes no outgoing requests otherwise. With push it sends one to the
+  push service of each subscribed client after a change. The message is
+  encrypted for the client and only says which collection changed.
+- The push service address comes from the client, so davcloud only connects over
+  https to public addresses and does not follow redirects. If your own ntfy
+  server resolves to a private address, allow it with
+  `-push-allow-hosts ntfy.example.com` (or `DAVCLOUD_PUSH_ALLOW_HOSTS`).
+- Changes are grouped: the message leaves after two seconds without changes, or
+  after fifteen if they keep coming.
+- The signing key and the registrations are in `<volume>/.davcloud-push/`, next
+  to `collection-root`, where Radicale does not look. Losing the key means that
+  clients have to subscribe again, which DAVx5 does by itself.
 
 **Limits** (defaults chosen to match Radicale's own configuration):
 

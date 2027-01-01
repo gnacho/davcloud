@@ -7,7 +7,7 @@
 // Because the layout is identical, the existing radicale-data volume can be
 // mounted here and all data shows up unchanged.
 //
-// All writes go through writeFileAtomic (temp file + rename in the same
+// All writes go through WriteFileAtomic (temp file + rename in the same
 // directory) so a reader never observes a partially written item: DAVx⁵ and
 // other clients sync collections in parallel and a torn write would corrupt
 // the item.
@@ -215,10 +215,10 @@ func (s *Store) userDir(user string) (string, error) {
 	return filepath.Join(s.Root, "collection-root", u), nil
 }
 
-// writeFileAtomic writes data to path without ever exposing a partial file:
+// WriteFileAtomic writes data to path without ever exposing a partial file:
 // it writes to a temp file in the same directory, fsyncs it, and renames it
 // over the destination (rename is atomic within a filesystem).
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
@@ -325,7 +325,7 @@ func (s *Store) writeProps(dir string, c Collection) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(dir, PropsFile), b, 0o644)
+	return WriteFileAtomic(filepath.Join(dir, PropsFile), b, 0o644)
 }
 
 func (s *Store) readCollection(dir, id string) (Collection, error) {
@@ -522,7 +522,7 @@ func (s *Store) WriteItem(user, coll, name string, data []byte) (string, error) 
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return "", os.ErrNotExist
 	}
-	if err := writeFileAtomic(filepath.Join(dir, name), data, 0o644); err != nil {
+	if err := WriteFileAtomic(filepath.Join(dir, name), data, 0o644); err != nil {
 		return "", err
 	}
 	return ETag(data), nil
@@ -647,7 +647,7 @@ func (s *Store) SaveSyncState(user, coll, token string, state map[string]string)
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(p, b, 0o644); err != nil {
+	if err := WriteFileAtomic(p, b, 0o644); err != nil {
 		return err
 	}
 	pruneSyncDir(sdir)

@@ -186,7 +186,7 @@ func (h *Handler) handleSyncCollection(w http.ResponseWriter, r *http.Request, r
 	}
 
 	w.Header().Set("Content-Type", `application/xml; charset="utf-8"`)
-	w.Header().Set("DAV", davHeader(h.Kind))
+	w.Header().Set("DAV", h.davHeader())
 	w.WriteHeader(http.StatusMultiStatus)
 	_, _ = w.Write([]byte(xml.Header))
 	_, _ = w.Write(h.renderMultiStatusWithToken(r, req, targets, removed, token))

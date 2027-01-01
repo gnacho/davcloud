@@ -34,6 +34,7 @@ import (
 	"strings"
 
 	"davcloud/internal/auth"
+	"davcloud/internal/push"
 	"davcloud/internal/store"
 )
 
@@ -67,6 +68,8 @@ type Handler struct {
 	// MaxExpand caps the recurrence instances the free-busy report expands
 	// per object (same budget as calendar-query; 0 means the default).
 	MaxExpand int
+	// Push tells clients about changes (WebDAV-Push); nil turns it off.
+	Push *push.Service
 }
 
 // resource is the resolved target of a request.
@@ -304,10 +307,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "OPTIONS":
 		h.setDavHeaders(w)
-		w.Header().Set("Allow", "OPTIONS, GET, HEAD, PUT, DELETE, MOVE, PROPFIND, PROPPATCH, REPORT, MKCOL, MKCALENDAR")
+		allow := "OPTIONS, GET, HEAD, PUT, DELETE, MOVE, PROPFIND, PROPPATCH, REPORT, MKCOL, MKCALENDAR"
+		if h.Push != nil {
+			allow += ", POST"
+		}
+		w.Header().Set("Allow", allow)
 		w.WriteHeader(http.StatusOK)
 	case "REPORT":
 		err := h.handleReport(w, r)
+		if err != nil {
+			writeError(w, err)
+		}
+	case "POST":
+		if h.Push == nil {
+			h.Legacy.ServeHTTP(w, r)
+			return
+		}
+		err := h.handlePost(w, r)
 		if err != nil {
 			writeError(w, err)
 		}
@@ -318,7 +334,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // setDavHeaders advertises the compliance classes of the endpoint.
 func (h *Handler) setDavHeaders(w http.ResponseWriter) {
-	w.Header().Set("DAV", davHeader(h.Kind))
+	w.Header().Set("DAV", h.davHeader())
 }
 
 // Errors used by resolution and rendering.
@@ -378,6 +394,9 @@ func bodyError(err error, what string) error {
 // handleDelete removes a collection or an object. Radicale answers 204 on
 // success and 404 when the resource does not exist.
 func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) error {
+	if owner, id, ok := h.registrationID(r); ok {
+		return h.deleteRegistration(w, r, owner, id)
+	}
 	// Same as PROPFIND: a client may delete a default collection before any
 	// listing, so the defaults are ensured first.
 	if user := auth.User(r.Context()); user != "" {
@@ -412,6 +431,7 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) error {
 		if err := h.Store.DeleteItem(res.user, res.coll, res.item); err != nil {
 			return &davError{code: http.StatusNotFound, msg: "dav: object not found"}
 		}
+		h.notifyMembers(r, res.user, res.coll)
 	} else {
 		// The lock keeps a PUT in flight from landing in a collection that is
 		// being removed.
@@ -420,6 +440,7 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) error {
 		if err := h.Store.DeleteCollection(res.user, res.coll); err != nil {
 			return &davError{code: http.StatusNotFound, msg: "dav: collection not found"}
 		}
+		h.notifyRemoved(r, res.user, res.coll)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -507,6 +528,7 @@ func (h *Handler) handleMkcol(w http.ResponseWriter, r *http.Request) error {
 	if err := h.Store.CreateCollection(res.user, c); err != nil {
 		return &davError{code: http.StatusMethodNotAllowed, msg: "dav: collection already exists"}
 	}
+	h.notifyHome(r, res.user)
 	w.WriteHeader(http.StatusCreated)
 	return nil
 }
