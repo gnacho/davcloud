@@ -8,6 +8,9 @@ import { parseVCard } from "./vcard";
 // The server reads the same files; see testdata/README.md.
 
 const join = (lines: string[]) => lines.join("\r\n") + "\r\n";
+// The known differences of the UI, none today. See testdata/README.md.
+const known = <T,>(v: unknown, right: T): T => (v as { web?: { expected: T } }).web?.expected ?? right;
+
 const meta = { url: "/x", etag: "" };
 
 // "20260105T093000Z" to a Date.
@@ -37,7 +40,7 @@ describe("vcard vectors", () => {
     it(v.name, () => {
       const c = parseVCard(join(v.vcard), "", "");
       const got = { uid: c.uid, fn: c.fn, email: c.email ?? "", tel: c.tel ?? "", note: c.note ?? "" };
-      expect(got).toEqual(v.web?.expected ?? v.expected);
+      expect(got).toEqual(known(v, v.expected));
     });
   }
 });
@@ -48,7 +51,7 @@ describe("recurrence vectors", () => {
       const got = v.windows.map(({ start, end }) =>
         expandICS(join(v.ics), meta, at(start), at(end)).some((e) => e.start < at(end) && e.end > at(start))
       );
-      expect(got).toEqual(v.web?.expected ?? v.windows.map((w) => w.expected));
+      expect(got).toEqual(known(v, v.windows.map((w) => w.expected)));
     });
   }
 });

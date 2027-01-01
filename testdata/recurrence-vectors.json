@@ -226,15 +226,7 @@
         "end": "20280229T100000Z",
         "expected": true
       }
-    ],
-    "web": {
-      "reason": "moves it to 1 March in other years (#103)",
-      "expected": [
-        false,
-        true,
-        true
-      ]
-    }
+    ]
   },
   {
     "name": "excluded date",
@@ -291,14 +283,7 @@
         "end": "20260107T100000Z",
         "expected": true
       }
-    ],
-    "web": {
-      "reason": "loses the first occurrence (#103)",
-      "expected": [
-        false,
-        true
-      ]
-    }
+    ]
   },
   {
     "name": "occurrence moved by an override",
@@ -333,14 +318,7 @@
         "end": "20260112T160000Z",
         "expected": true
       }
-    ],
-    "web": {
-      "reason": "also draws the occurrence at its old time (#103)",
-      "expected": [
-        true,
-        true
-      ]
-    }
+    ]
   },
   {
     "name": "daily for years",
@@ -368,14 +346,7 @@
         "end": "20260105T120000Z",
         "expected": false
       }
-    ],
-    "web": {
-      "reason": "gives up after 400 occurrences (#103)",
-      "expected": [
-        false,
-        false
-      ]
-    }
+    ]
   },
   {
     "name": "time zone without its definition",
@@ -402,14 +373,7 @@
         "end": "20260710T104500Z",
         "expected": false
       }
-    ],
-    "web": {
-      "reason": "reads the time as local to the browser, UTC in the test (#103)",
-      "expected": [
-        false,
-        true
-      ]
-    }
+    ]
   },
   {
     "name": "weekly across a clock change",
@@ -485,14 +449,7 @@
         "end": "20260112T100000Z",
         "expected": false
       }
-    ],
-    "web": {
-      "reason": "drops the event (#103)",
-      "expected": [
-        false,
-        false
-      ]
-    }
+    ]
   },
   {
     "name": "list of excluded dates",

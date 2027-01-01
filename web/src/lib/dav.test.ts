@@ -8,7 +8,7 @@ const fake = vi.hoisted(() => {
   return f;
 });
 
-import { connectCalDAV, connectCardDAV, removeEventObject, saveEventObject, saveVCard } from "./dav";
+import { connectCalDAV, connectCardDAV, removeEventObject, removeVCard, saveEventObject, saveVCard } from "./dav";
 
 const ORIGIN = "http://dav.test";
 const AUTH = "Basic " + btoa("alice:token");
@@ -85,5 +85,19 @@ describe("writes", () => {
       { method: "DELETE", path: "/caldav/alice/one/a.ics", auth: AUTH, ifMatch: '"1"', body: "" },
       { method: "PUT", path: "/carddav/alice/one/c.vcf", auth: AUTH, ifMatch: null, body: "UID:c" },
     ]);
+  });
+
+  it("fail when the server refuses them", async () => {
+    const { calendars } = await connectCalDAV({ username: "alice", password: "token" });
+    const { books } = await connectCardDAV({ username: "alice", password: "token" });
+    const old = { url: `${ORIGIN}/caldav/alice/one/a.ics`, etag: '"old"' };
+    for (const status of [412, 500]) {
+      fake.handler = async () => new Response("", { status });
+      await expect(saveEventObject(calendars[0], old, "UID:a")).rejects.toThrow();
+      await expect(saveEventObject(calendars[0], null, "UID:a")).rejects.toThrow();
+      await expect(removeEventObject(calendars[0], old.url, old.etag)).rejects.toThrow();
+      await expect(saveVCard(books[0], old, "UID:a")).rejects.toThrow();
+      await expect(removeVCard(books[0], old.url, old.etag)).rejects.toThrow();
+    }
   });
 });
