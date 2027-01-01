@@ -18,15 +18,18 @@ const syncTokenPrefix = "http://davcloud/ns/sync/"
 
 // syncToken is the current sync token of a collection. It names the current
 // listing (name -> ETag), which is recorded so that a client presenting the
-// token later gets exactly the changes and deletions since then.
-func (h *Handler) syncToken(user, coll string) string {
-	state, tag := h.collectionState(user, coll)
-	if state != nil {
-		if err := h.Store.SaveSyncState(user, coll, tag, state); err != nil {
-			log.Printf("dav: cannot record sync state of %s/%s: %v", user, coll, err)
-		}
+// token later gets exactly the changes and deletions since then. The listing is
+// returned too, so the caller answers with the one the token names and not with
+// a later one.
+func (h *Handler) syncToken(user, coll string) (string, map[string]string, error) {
+	state, tag, err := h.collectionState(user, coll)
+	if err != nil {
+		return "", nil, err
 	}
-	return syncTokenPrefix + tag
+	if err := h.Store.SaveSyncState(user, coll, tag, state); err != nil {
+		log.Printf("dav: cannot record sync state of %s/%s: %v", user, coll, err)
+	}
+	return syncTokenPrefix + tag, state, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -103,8 +106,11 @@ func (h *Handler) handleSyncCollection(w http.ResponseWriter, r *http.Request, r
 		return &davError{code: http.StatusBadRequest, msg: "dav: malformed sync-collection body"}
 	}
 
-	token := h.syncToken(res.user, res.coll)
-	current, _ := h.collectionState(res.user, res.coll)
+	token, current, err := h.syncToken(res.user, res.coll)
+	if err != nil {
+		log.Printf("dav: sync-collection: %v", err)
+		return &davError{code: http.StatusInternalServerError, msg: "dav: cannot read the collection"}
+	}
 
 	// RFC 6578: an empty token asks for the full listing; a known token gets
 	// the members added or changed since (200) and the ones removed (404); a
