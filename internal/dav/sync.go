@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"davcloud/internal/auth"
+	caldavbe "davcloud/internal/caldav"
 )
 
 // syncTokenPrefix is the URI prefix of the opaque sync tokens, analogous to
@@ -66,9 +68,39 @@ func (h *Handler) handleReport(w http.ResponseWriter, r *http.Request) error {
 	if h.Kind == KindCalendar && name.Space == nsCalDAV && name.Local == "free-busy-query" {
 		return h.handleFreeBusy(w, r, raw)
 	}
+	if h.Kind == KindCalendar && name.Space == nsCalDAV {
+		start, end, ok, err := expandRange(raw)
+		if err != nil {
+			return err
+		}
+		if ok {
+			r = r.WithContext(caldavbe.WithExpansion(r.Context(), start, end))
+		}
+	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	h.Legacy.ServeHTTP(w, r)
 	return nil
+}
+
+// expandRange reads the CALDAV:expand element of a calendar-query or
+// calendar-multiget, and reports whether there is one.
+func expandRange(raw []byte) (start, end time.Time, ok bool, err error) {
+	var body struct {
+		Expand *struct {
+			Start string `xml:"start,attr"`
+			End   string `xml:"end,attr"`
+		} `xml:"prop>calendar-data>expand"`
+	}
+	// A malformed body is left for the library to answer.
+	if xml.Unmarshal(raw, &body) != nil || body.Expand == nil {
+		return start, end, false, nil
+	}
+	start, err1 := time.Parse(icalUTC, body.Expand.Start)
+	end, err2 := time.Parse(icalUTC, body.Expand.End)
+	if err1 != nil || err2 != nil || !end.After(start) {
+		return start, end, false, &davError{code: http.StatusBadRequest, msg: "dav: expand needs a UTC start and end"}
+	}
+	return start, end, true, nil
 }
 
 // ---------------------------------------------------------------------------

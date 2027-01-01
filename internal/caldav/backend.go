@@ -242,7 +242,12 @@ func (b *Backend) GetCalendarObject(ctx context.Context, path string, req *webda
 	if len(segs) != 3 {
 		return nil, webdav.NewHTTPError(http.StatusNotFound, fmt.Errorf("caldav: bad object path %q", path))
 	}
-	return b.loadObject(ctx, collectionPath(segs), segs[2])
+	obj, err := b.loadObject(ctx, collectionPath(segs), segs[2])
+	if err != nil {
+		return nil, err
+	}
+	b.expandObject(ctx, obj)
+	return obj, nil
 }
 
 func (b *Backend) loadObjects(ctx context.Context, collPath string) ([]webdavcaldav.CalendarObject, error) {
@@ -331,6 +336,7 @@ func (b *Backend) QueryCalendarObjects(ctx context.Context, path string, query *
 			}
 		}
 		if ok {
+			b.expandObject(ctx, &obj)
 			out = append(out, obj)
 		}
 	}
