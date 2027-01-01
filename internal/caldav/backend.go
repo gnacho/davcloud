@@ -199,6 +199,11 @@ func decodeICS(data []byte) (*ical.Calendar, error) {
 	return ical.NewDecoder(bytes.NewReader(data)).Decode()
 }
 
+// errUnreadable marks an object that exists but could not be read. It fails the
+// whole query, since a client that lists with calendar-query or
+// addressbook-query deletes its copy of whatever is missing from the answer.
+var errUnreadable = errors.New("caldav: cannot read object")
+
 func (b *Backend) loadObject(ctx context.Context, collPath, name string) (*webdavcaldav.CalendarObject, error) {
 	local := strings.TrimSuffix(b.local(collPath), "/")
 	segs := splitPath(local)
@@ -210,6 +215,9 @@ func (b *Backend) loadObject(ctx context.Context, collPath, name string) (*webda
 		return nil, err
 	}
 	data, err := b.st.ReadItem(user, segs[1], name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, webdav.NewHTTPError(http.StatusInternalServerError, fmt.Errorf("%w %s/%s: %v", errUnreadable, collPath, name, err))
+	}
 	if err != nil {
 		return nil, webdav.NewHTTPError(http.StatusNotFound, fmt.Errorf("caldav: object %s/%s not found", collPath, name))
 	}
@@ -256,6 +264,10 @@ func (b *Backend) loadObjects(ctx context.Context, collPath string) ([]webdavcal
 	var out []webdavcaldav.CalendarObject
 	for _, n := range names {
 		obj, err := b.loadObject(ctx, collPath, n)
+		if errors.Is(err, errUnreadable) {
+			log.Print(err)
+			return nil, err
+		}
 		if err != nil {
 			// A single broken item must not hide the rest of the calendar,
 			// but the skip is logged (silent drops are how data disappears).

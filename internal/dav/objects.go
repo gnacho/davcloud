@@ -3,10 +3,12 @@ package dav
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/emersion/go-ical"
@@ -206,6 +208,9 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) error {
 	existing, err := h.Store.ReadItem(res.user, res.coll, res.item)
 	if err == nil {
 		existingETag = store.ETag(existing)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		// Taken for a missing object, If-None-Match: * would overwrite it.
+		return readError(err, res.coll, res.item)
 	}
 	if err := matchPreconditions(r, existingETag); err != nil {
 		return err
@@ -254,7 +259,7 @@ func (h *Handler) handleGet(w http.ResponseWriter, r *http.Request) error {
 	}
 	raw, err := h.Store.ReadItem(res.user, res.coll, res.item)
 	if err != nil {
-		return &davError{code: http.StatusNotFound, msg: "dav: object not found"}
+		return readError(err, res.coll, res.item)
 	}
 	etag := store.QuoteETag(store.ETag(raw))
 
