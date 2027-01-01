@@ -20,7 +20,7 @@ as well, for those who prefer one).
 
 - **CalDAV**: calendar discovery, `calendar-query` and `calendar-multiget`
   REPORTs (with server-side RRULE/RDATE/EXDATE expansion in time-range
-  queries), `sync-collection` (RFC 6578) for incremental sync, MKCALENDAR,
+  queries, and `expand` to get the instances), `sync-collection` (RFC 6578) for incremental sync, MKCALENDAR,
   free-busy query.
 - **CardDAV**: address book discovery, `addressbook-query` and
   `addressbook-multiget` REPORTs, MKCOL, the same sync endpoint.
