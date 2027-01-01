@@ -23,6 +23,15 @@ export interface Creds {
 // client object does, so every call below has to pass them.
 let headers: Record<string, string> = {};
 
+// tsdav hands back the response without looking at it, so a refused write would
+// look like a saved one.
+async function written(request: Promise<Response>) {
+  const res = await request;
+  if (res.ok) return;
+  if (res.status === 412) throw new Error("Ha cambiado en otro dispositivo. Cierra, revisa la versión nueva y repite el cambio.");
+  throw new Error(`El servidor no lo ha guardado (error ${res.status}).`);
+}
+
 async function connect(accountType: "caldav" | "carddav", creds: Creds): Promise<DAVAccount> {
   headers = getBasicAuthHeaders(creds);
   // Same origin in production and in dev, where vite proxies both prefixes.
@@ -59,23 +68,27 @@ export async function saveEventObject(
   ics: string
 ) {
   if (existing) {
-    await updateCalendarObject({
-      calendarObject: { url: existing.url, etag: existing.etag, data: ics },
-      headers,
-    });
+    await written(
+      updateCalendarObject({
+        calendarObject: { url: existing.url, etag: existing.etag, data: ics },
+        headers,
+      })
+    );
   } else {
     const uid = extractUID(ics) ?? crypto.randomUUID();
-    await createCalendarObject({
-      calendar,
-      filename: `${uid}.ics`,
-      iCalString: ics,
-      headers,
-    });
+    await written(
+      createCalendarObject({
+        calendar,
+        filename: `${uid}.ics`,
+        iCalString: ics,
+        headers,
+      })
+    );
   }
 }
 
 export async function removeEventObject(calendar: DAVCalendar, url: string, etag: string) {
-  await deleteCalendarObject({ calendarObject: { url, etag, data: "" }, headers });
+  await written(deleteCalendarObject({ calendarObject: { url, etag, data: "" }, headers }));
 }
 
 export async function loadVCards(book: DAVAddressBook) {
@@ -94,15 +107,15 @@ export async function saveVCard(
   const uid = extractUID(vcf) ?? crypto.randomUUID();
   const filename = `${uid}.vcf`;
   if (existing) {
-    await updateVCard({ vCard: { url: existing.url, etag: existing.etag, data: vcf }, headers });
+    await written(updateVCard({ vCard: { url: existing.url, etag: existing.etag, data: vcf }, headers }));
   } else {
-    await createVCard({ addressBook: book, filename, vCardString: vcf, headers });
+    await written(createVCard({ addressBook: book, filename, vCardString: vcf, headers }));
   }
   return filename;
 }
 
 export async function removeVCard(book: DAVAddressBook, url: string, etag: string) {
-  await deleteVCard({ vCard: { url, etag, data: "" }, headers });
+  await written(deleteVCard({ vCard: { url, etag, data: "" }, headers }));
 }
 
 function extractUID(icsOrVcf: string): string | null {

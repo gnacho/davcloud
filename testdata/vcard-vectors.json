@@ -63,16 +63,6 @@
       "email": "",
       "tel": "",
       "note": "C:\\new"
-    },
-    "web": {
-      "reason": "turns the backslash and the n into a line break (#103)",
-      "expected": {
-        "uid": "u",
-        "fn": "Ana",
-        "email": "",
-        "tel": "",
-        "note": "C:\\\new"
-      }
     }
   },
   {
@@ -92,16 +82,6 @@
       "email": "",
       "tel": "",
       "note": "One tw three"
-    },
-    "web": {
-      "reason": "does not unfold lines (#103)",
-      "expected": {
-        "uid": "u",
-        "fn": "Ana",
-        "email": "",
-        "tel": "",
-        "note": "One tw"
-      }
     }
   },
   {
@@ -121,16 +101,6 @@
       "email": "ana@example.com",
       "tel": "",
       "note": ""
-    },
-    "web": {
-      "reason": "does not read grouped properties (#103)",
-      "expected": {
-        "uid": "u",
-        "fn": "Ana",
-        "email": "",
-        "tel": "",
-        "note": ""
-      }
     }
   },
   {
@@ -149,16 +119,6 @@
       "email": "",
       "tel": "600000000",
       "note": ""
-    },
-    "web": {
-      "reason": "ends the parameters at the first colon (#103)",
-      "expected": {
-        "uid": "u",
-        "fn": "Ana",
-        "email": "",
-        "tel": "b\":600000000",
-        "note": ""
-      }
     }
   },
   {
