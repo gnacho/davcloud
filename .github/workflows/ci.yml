@@ -84,6 +84,29 @@ jobs:
       - name: build
         run: npm run build
 
+  # Every other job starts from an empty data directory. This one fills it with
+  # the last published release and then swaps the binary, as an upgrade does.
+  upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Download the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'davcloud-linux-amd64*' --dir "$RUNNER_TEMP/old"
+          cd "$RUNNER_TEMP/old"
+          sha256sum -c davcloud-linux-amd64.sha256
+          chmod +x davcloud-linux-amd64
+      - name: Build this tree
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/new" ./cmd/server
+      - name: Swap the binary over existing data
+        run: deploy/test-upgrade.sh "$RUNNER_TEMP/old/davcloud-linux-amd64" "$RUNNER_TEMP/new"
+
   # The Dockerfile ships to users from the release workflow, so it is built
   # here on every push and pull request (single arch, nothing published) and
   # the resulting image is asked for its version.
