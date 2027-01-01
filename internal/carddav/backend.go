@@ -44,7 +44,7 @@ func New(st *store.Store, prefix string) *Backend {
 
 // local strips the mount prefix from a server path. It is idempotent.
 func (b *Backend) local(p string) string {
-	if b.Prefix != "/" && strings.HasPrefix(p, b.Prefix) {
+	if b.Prefix != "/" && (p == b.Prefix || strings.HasPrefix(p, b.Prefix+"/")) {
 		p = strings.TrimPrefix(p, b.Prefix)
 	}
 	if !strings.HasPrefix(p, "/") {
