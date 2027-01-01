@@ -159,7 +159,7 @@ func (h *Handler) busyPeriods(cal *ical.Component, start, end time.Time) []busyP
 		dur := e.Sub(s)
 		isOverride := c.Props.Get(ical.PropRecurrenceID) != nil
 		if !isOverride && expand {
-			if rset, err := c.RecurrenceSet(time.UTC); err == nil && rset != nil {
+			if rset, _, err := caldavbe.RecurrenceSet(c, time.UTC); err == nil && rset != nil {
 				// Instances that start before the range can still overlap it.
 				for _, is := range rset.Between(start.Add(-dur), end, true) {
 					if overridden[is.Unix()] {
